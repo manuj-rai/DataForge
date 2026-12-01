@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Weft on IIS. install.ps1 renders this template to deploy\iis\site\web.config and points the
+  IIS site at deploy\iis\site — a folder holding nothing but this file, so no project file is
+  ever served directly. Every request is proxied to the Python process.
+
+  Placeholders: __PYTHON__ (venv python.exe), __APP_ROOT__ (project folder), __MAX_BYTES__.
+  Requires HttpPlatformHandler: https://www.iis.net/downloads/microsoft/httpplatformhandler
+-->
+<configuration>
+  <system.webServer>
+    <handlers>
+      <add name="WeftHandler" path="*" verb="*" modules="httpPlatformHandler" resourceType="Unspecified" />
+    </handlers>
+
+    <!--
+      processesPerApplication must stay 1: running imports are tracked in memory.
+      requestTimeout limits a single HTTP request; imports run in the background and are polled.
+    -->
+    <httpPlatform processPath="__PYTHON__"
+                  arguments="&quot;__APP_ROOT__\serve.py&quot;"
+                  startupTimeLimit="60"
+                  startupRetryCount="3"
+                  processesPerApplication="1"
+                  requestTimeout="00:05:00"
+                  stdoutLogEnabled="true"
+                  stdoutLogFile="__APP_ROOT__\logs\iis-stdout">
+      <environmentVariables>
+        <environmentVariable name="PYTHONUNBUFFERED" value="1" />
+        <!-- Settings normally come from __APP_ROOT__\.env. Any value set here overrides it, e.g.:
+        <environmentVariable name="LOG_LEVEL" value="debug" />
+        -->
+      </environmentVariables>
+    </httpPlatform>
+
+    <security>
+      <requestFiltering>
+        <!-- Rendered from MAX_UPLOAD_MB in .env (plus 1 MB for form overhead). -->
+        <requestLimits maxAllowedContentLength="__MAX_BYTES__" />
+      </requestFiltering>
+    </security>
+  </system.webServer>
+</configuration>

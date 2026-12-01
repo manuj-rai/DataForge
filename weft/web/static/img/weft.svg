@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <!-- A woven swatch: three warp threads (light), two weft threads (indigo) passing over and under. -->
+  <rect width="32" height="32" rx="8" fill="#17191e"/>
+  <g stroke-width="2.6">
+    <!-- wefts -->
+    <path d="M5 12.5H27M5 19.5H27" stroke="#6f97ea"/>
+    <!-- warps on top (halo first so the weft reads as passing under) -->
+    <path d="M10 6V26M16 6V26M22 6V26" stroke="#17191e" stroke-width="5.6"/>
+    <path d="M10 6V26M16 6V26M22 6V26" stroke="#f3f1eb" stroke-linecap="round"/>
+    <!-- weft back on top where it passes over a warp -->
+    <path d="M13.2 12.5H18.8M7 19.5H12.8M19.2 19.5H25" stroke="#17191e" stroke-width="5.6"/>
+    <path d="M12.4 12.5H19.6M5 19.5H13.6M18.4 19.5H27" stroke="#6f97ea"/>
+  </g>
+</svg>

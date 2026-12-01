@@ -1,35 +1,36 @@
-# Python cache
+# Python
 __pycache__/
 *.py[cod]
-*.pyo
+.pytest_cache/
+.benchmarks/
 
-# Logs
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Configuration with secrets — only .env.example is committed
+.env
+
+# Runtime data
+instance/
+logs/
 *.log
-importer.log
 
-# VS Code
+# Generated IIS site (rendered by deploy/iis/install.ps1)
+deploy/iis/site/
+
+# Local spreadsheets — never commit data
+data/
+*.xlsx
+*.xls
+*.csv
+
+# Tooling
+.playwright-mcp/
 .vscode/
 *.code-workspace
-
-# OS/system files
-.DS_Store
-Thumbs.db
-
-# Virtual envs
-env/
-venv/
-ENV/
-
-# PyInstaller builds
 dist/
 build/
-*.spec
-
-# Config and credentials (if applicable)
-.config.json
-files/Contact-Data - Excep -China-Bangladesh-India-Turkey-US-UK.xlsx
-files/Contact-Data-China-Bangladesh-Turkey.xlsx
-files/Contact-Data-Excep-Removed Company-India.xlsx
-files/Contact-Data-Removed Company-India-Mumbai.xlsx
-files/Contact-Data-Removed Company-India-without-Mumbai.xlsx
-files/Contact-Data-US-UK.xlsx
+.DS_Store
+Thumbs.db

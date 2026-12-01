@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}History{% endblock %}
+
+{% block content %}
+<main class="page">
+  <header class="page__head">
+    <div>
+      <h1 class="page__title">History</h1>
+      <p class="page__sub">Every import run on this server, newest first.</p>
+    </div>
+    <button type="button" class="btn btn--secondary btn--sm" id="history-refresh">Refresh</button>
+  </header>
+
+  <section class="panel">
+    <div class="stats" id="history-stats" hidden></div>
+    <div class="empty" id="history-empty">
+      <p class="empty__title" id="history-empty-title">Loading…</p>
+      <p class="empty__body" id="history-empty-body"></p>
+    </div>
+    <div class="grid-wrap grid-wrap--tall" id="history-wrap" hidden>
+      <table class="grid grid--history">
+        <thead>
+          <tr>
+            <th>When</th><th>File</th><th>Table</th><th>Mode</th>
+            <th class="is-num">Rows</th><th class="is-num">Took</th><th>Result</th>
+          </tr>
+        </thead>
+        <tbody id="history-body"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/history.js') }}?v={{ version }}"></script>
+{% endblock %}

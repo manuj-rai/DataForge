@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Import{% endblock %}
+
+{% block content %}
+<main class="workbench" id="workbench" data-db-configured="{{ 'true' if db_configured else 'false' }}">
+  <!-- ── Ticket: three decisions, then the commit ── -->
+  <aside class="ticket" aria-label="Import settings">
+    <section class="step" id="step-file">
+      <div class="step__head">
+        <span class="step__no mono">01</span>
+        <h2 class="step__title">Source file</h2>
+      </div>
+
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden">
+        <span class="dropzone__title" id="dropzone-title">Drop a file or <u>browse</u></span>
+        <span class="dropzone__hint">.xlsx, .xls or .csv · up to {{ max_upload_mb }} MB</span>
+      </label>
+
+      <div class="file-card" id="file-card" hidden>
+        <div class="file-card__name" id="file-name"></div>
+        <dl class="file-card__facts">
+          <div><dt>Rows</dt><dd class="num" id="file-rows">—</dd></div>
+          <div><dt>Columns</dt><dd class="num" id="file-cols">—</dd></div>
+          <div><dt>Size</dt><dd class="num" id="file-size">—</dd></div>
+        </dl>
+        <button type="button" class="btn btn--quiet btn--sm btn--flush" id="file-change">Choose another file</button>
+      </div>
+    </section>
+
+    <section class="step" id="step-table">
+      <div class="step__head">
+        <span class="step__no mono">02</span>
+        <h2 class="step__title">Target table</h2>
+      </div>
+      <div class="field">
+        <label class="field__label" for="table-input">Table name</label>
+        <div class="field__row">
+          <input type="text" id="table-input" class="input mono" list="table-list" autocomplete="off" spellcheck="false"
+                 placeholder="{{ defaults.schema }}.Contacts" {% if not db_configured %}disabled{% endif %}>
+          <button type="button" class="btn btn--secondary" id="table-check" disabled>Check</button>
+        </div>
+        <datalist id="table-list"></datalist>
+        <p class="field__note" id="table-note">{% if db_configured %}Loading tables…{% else %}Connect a database to choose a table.{% endif %}</p>
+      </div>
+    </section>
+
+    <section class="step" id="step-mode">
+      <div class="step__head">
+        <span class="step__no mono">03</span>
+        <h2 class="step__title">Mode</h2>
+      </div>
+      <div class="segmented" role="radiogroup" aria-label="Import mode">
+        <label class="segmented__opt">
+          <input type="radio" name="mode" value="append" {% if defaults.mode == 'append' %}checked{% endif %}>
+          <span>Append</span>
+        </label>
+        <label class="segmented__opt segmented__opt--danger">
+          <input type="radio" name="mode" value="replace" {% if defaults.mode == 'replace' %}checked{% endif %}>
+          <span>Replace</span>
+        </label>
+      </div>
+      <p class="field__note" id="mode-note"></p>
+    </section>
+
+    <section class="commit" aria-live="polite">
+      <button type="button" class="btn btn--primary btn--block" id="import-btn" disabled>Import</button>
+      <p class="commit__reason" id="import-reason">Choose a file to begin.</p>
+
+      <div class="progress" id="progress" hidden>
+        <div class="progress__track"><div class="progress__fill" id="progress-fill"></div></div>
+        <div class="progress__meta">
+          <span id="progress-status">Starting…</span>
+          <span class="num" id="progress-count"></span>
+        </div>
+      </div>
+
+      <div class="result" id="result" hidden>
+        <p class="result__title" id="result-title"></p>
+        <p class="result__body" id="result-body"></p>
+        <div class="result__actions" id="result-actions">
+          <button type="button" class="btn btn--secondary btn--sm" id="start-over">New import</button>
+          <a class="btn btn--quiet btn--sm" href="{{ url_for('pages.history_page') }}">View history</a>
+        </div>
+      </div>
+    </section>
+  </aside>
+
+  <!-- ── Work area ── -->
+  <div class="work">
+    {% if not db_configured %}
+    <div class="banner banner--warn" role="status">
+      <p class="banner__title">No database connected</p>
+      <p class="banner__body">Weft reads its connection from <code>.env</code>. Fill in <code>DB_SERVER</code>, <code>DB_NAME</code>, <code>DB_USER</code> and <code>DB_PASSWORD</code>, then restart. You can still preview files.</p>
+      <a class="btn btn--secondary btn--sm" href="{{ url_for('pages.settings_page') }}">Open settings</a>
+    </div>
+    {% endif %}
+
+    <section class="panel" id="mapping-panel" hidden>
+      <header class="panel__head">
+        <div>
+          <h2 class="panel__title" id="mapping-title">Column mapping</h2>
+          <p class="panel__sub" id="mapping-sub"></p>
+        </div>
+        <div class="panel__tools" id="mapping-tools">
+          <button type="button" class="btn btn--quiet btn--sm" id="mapping-reset">Reset to suggestions</button>
+          <button type="button" class="btn btn--quiet btn--sm" id="mapping-clear">Skip all</button>
+        </div>
+      </header>
+      <div class="legend" id="mapping-legend">
+        <span class="legend__item"><i class="swatch swatch--exact"></i>Exact</span>
+        <span class="legend__item"><i class="swatch swatch--fuzzy"></i>Suggested</span>
+        <span class="legend__item"><i class="swatch swatch--manual"></i>Chosen by you</span>
+        <span class="legend__item"><i class="swatch swatch--skip"></i>Skipped</span>
+      </div>
+      <div class="loom" id="loom" role="table" aria-label="File columns and the SQL columns they go to"></div>
+      <p class="mapping-warning" id="mapping-warning" role="alert" hidden></p>
+    </section>
+
+    <section class="panel" id="preview-panel">
+      <header class="panel__head">
+        <div>
+          <h2 class="panel__title">Preview</h2>
+          <p class="panel__sub" id="preview-sub">Cleaned values, exactly as they will be sent to SQL Server.</p>
+        </div>
+        <div class="panel__tools" id="preview-tools" hidden>
+          <label class="field__label" for="preview-rows">Show</label>
+          <select id="preview-rows" class="input input--select input--sm">
+            {% for n in preview_choices %}<option value="{{ n }}" {% if n == defaults.preview_rows %}selected{% endif %}>{{ n }} rows</option>{% endfor %}
+          </select>
+        </div>
+      </header>
+      <div class="empty" id="preview-empty">
+        <p class="empty__title">Nothing to preview yet</p>
+        <p class="empty__body">Choose a file on the left. Column names become lower_snake_case, text is trimmed and “Ph:” prefixes are removed from phone columns.</p>
+      </div>
+      <div class="grid-wrap" id="preview-wrap" hidden>
+        <table class="grid" id="preview-table"></table>
+      </div>
+    </section>
+
+    <details class="panel panel--log" id="log-panel">
+      <summary class="panel__head panel__head--summary">
+        <h2 class="panel__title">Activity</h2>
+        <span class="panel__sub num" id="log-count">No entries</span>
+      </summary>
+      <ol class="log mono" id="log"></ol>
+    </details>
+  </div>
+</main>
+
+<dialog class="confirm" id="confirm-replace" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 class="confirm__title" id="confirm-title">Replace every row?</h2>
+    <p class="confirm__body">
+      <span class="mono" id="confirm-table"></span> will be <strong>truncated</strong> and refilled with
+      <span class="num" id="confirm-rows"></span> rows. If the insert fails, the original rows are kept.
+    </p>
+    <div class="confirm__actions">
+      <button class="btn btn--secondary" value="cancel" autofocus>Cancel</button>
+      <button class="btn btn--danger" value="confirm">Replace rows</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/import.js') }}?v={{ version }}"></script>
+{% endblock %}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · Weft</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/weft.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v={{ version }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('pages.import_page') }}" aria-label="Weft — home">
+      <img class="brand__logo" src="{{ url_for('static', filename='img/weft.svg') }}" alt="" width="28" height="28">
+      <span class="brand__name">Weft</span>
+    </a>
+
+    <nav class="nav" aria-label="Main">
+      {% for key, label, endpoint in [('import', 'Import', 'pages.import_page'), ('history', 'History', 'pages.history_page'), ('settings', 'Settings', 'pages.settings_page')] %}
+        <a class="nav__link{% if active == key %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if active == key %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+
+    {% if db_configured %}
+      <div class="target" title="Imports write to this database">
+        <span class="target__dot" aria-hidden="true"></span>
+        <span class="target__db mono">{{ db_target.database }}</span>
+        <span class="target__server mono">@ {{ db_target.server }}</span>
+      </div>
+    {% else %}
+      <a class="target target--off" href="{{ url_for('pages.settings_page') }}">
+        <span class="target__dot" aria-hidden="true"></span>No database configured
+      </a>
+    {% endif %}
+  </header>
+
+  {% block content %}{% endblock %}
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>
