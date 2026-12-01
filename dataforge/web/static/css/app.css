@@ -258,7 +258,6 @@ code { font-family: var(--mono); font-size: 0.9em; padding: 1px 5px; border-radi
   background: var(--plate); border: 1px solid var(--seam); border-radius: var(--r-lg);
 }
 .rail > .commit { position: sticky; bottom: 0; z-index: 2; margin-top: auto; box-shadow: 0 -6px 10px -10px rgba(0, 0, 0, 0.22); }
-.rail__head { padding: 12px 14px 0; }
 .rail__title { font: 650 14.5px/1.3 var(--font-display); letter-spacing: -0.01em; }
 .step { padding: 10px 14px 12px; }
 .step + .step { border-top: 1px solid var(--seam-soft); }
@@ -279,6 +278,13 @@ code { font-family: var(--mono); font-size: 0.9em; padding: 1px 5px; border-radi
 .file-card__meta { font-size: 11.5px; color: var(--iron-3); }
 .sheet-field { margin-top: 8px; }
 .sheet-field .input { width: 100%; }
+
+/* the chosen file, as one bar above the mapping */
+.filebar { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; }
+.filebar__body { flex: 1; min-width: 0; }
+.filebar__sheet { display: flex; align-items: center; gap: 8px; }
+.filebar__sheet .input { width: auto; min-width: 140px; max-width: 240px; }
+.filebar .btn .icon { width: 14px; height: 14px; }
 
 /* ── Fields ───────────────────────────────────────────────── */
 
@@ -988,12 +994,10 @@ body:has(.savebar:not([hidden])) .toasts { bottom: 84px; }
   .workbench { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 10px 16px 0; }
   .workbench .panel, .workbench .hero, .rail > .step { min-width: 0; max-width: 100%; }
   .work, .rail { display: contents; }
-  .rail__head { display: none; }
   .work > .banner { order: 1; }
   #jobbar { order: 2; }
   .hero { order: 3; }
-  #step-file { order: 4; }
-  #step-file:has(#file-card[hidden]) { display: none; }
+  #file-card { order: 3; }
   #step-table { order: 5; }
   #step-mode { order: 6; }
   #mapping-panel { order: 7; }
@@ -1043,6 +1047,9 @@ body:has(.savebar:not([hidden])) .toasts { bottom: 84px; }
   .map-search, .history-filters .input { width: 100%; }
   .hero { padding: 24px 14px 22px; }
   .hero__meta { max-width: 30ch; }
+  .filebar { flex-wrap: wrap; }
+  .filebar__sheet { order: 3; width: 100%; }
+  .filebar__sheet .input { flex: 1; max-width: none; }
   .banner { flex-direction: column; align-items: flex-start; }
   .stats { gap: 20px; padding: 12px 14px; }
   .tool + .tool { border-left: 0; border-top: 1px solid var(--seam-soft); }

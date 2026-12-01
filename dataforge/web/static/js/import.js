@@ -10,7 +10,7 @@ const TYPE_CHOICES = JSON.parse(workbench.dataset.typeChoices || "[]");
 const defaultMode = document.querySelector('input[name="mode"]:checked')?.value || "append";
 
 const el = {
-  fileInput: $("file-input"), fileBrowse: $("file-browse"), fileEmpty: $("file-empty"),
+  fileInput: $("file-input"),
   fileCard: $("file-card"), fileExt: $("file-ext"), fileName: $("file-name"), fileMeta: $("file-meta"), fileChange: $("file-change"),
   sheetField: $("sheet-field"), sheetSelect: $("sheet-select"),
   hero: $("hero"), heroTitle: $("hero-title"), dropveil: $("dropveil"),
@@ -639,7 +639,7 @@ function readiness() {
   if (!state.upload) return { ok: false, reason: "Choose a file to begin." };
   if (!dbConfigured) return { ok: false, reason: "Connect a database in Settings to import." };
   if (!state.upload.total_rows) return { ok: false, reason: "This sheet has no data rows." };
-  if (!tableName()) return { ok: false, reason: "Enter the target table." };
+  if (!tableName()) return { ok: false, reason: "Pick the destination table." };
   if (state.phase === "checking") return { ok: false, reason: "Checking table…" };
   const a = current();
   if (!a) return { ok: false, reason: "Pick a table from the list, or type a name and press Enter." };
@@ -682,9 +682,7 @@ function render() {
   // file
   el.hero.hidden = !!up;
   el.hero.classList.toggle("is-busy", state.phase === "uploading" && !up);
-  el.fileEmpty.hidden = !!up;
   el.fileCard.hidden = !up;
-  el.fileBrowse.disabled = locked;
   el.fileChange.disabled = locked;
   if (up) {
     const ext = up.filename.split(".").pop().toUpperCase();
@@ -703,7 +701,6 @@ function render() {
     el.sheetSelect.value = up.sheet;
     el.sheetSelect.disabled = frozen || state.phase === "checking";
   }
-  $("step-file").classList.toggle("is-done", !!up);
 
   // table
   el.tableInput.disabled = !dbConfigured || frozen;
@@ -760,7 +757,7 @@ function render() {
 
 // ── Step bar ───────────────────────────────────────────
 
-const STEP_ICONS = { upload: "import", map: "map", check: "review", import: "database" };
+const STEP_ICONS = { upload: "import", table: "database", map: "map", import: "run" };
 
 function fitWarnings() {
   const a = current();
@@ -776,29 +773,33 @@ function stepStates() {
   const importing = state.phase === "importing";
   const done = state.phase === "done";
   const included = Object.values(state.mapping).filter(Boolean).length;
-  const mapped = !!a && included > 0 && !duplicateTargets().size && !missingRequired().length;
-  const warnings = mapped ? fitWarnings() : 0;
+  const duplicates = a ? duplicateTargets().size : 0;
+  const required = a ? missingRequired().length : 0;
+  const warnings = a && included && !duplicates && !required ? fitWarnings() : 0;
   const stats = state.lastJob ? insertStats(state.lastJob) : null;
+  const replacing = a?.table_exists && mode() === "replace";
+  const how = !a ? "" : !a.table_exists ? "new table" : replacing ? "replace rows" : "append rows";
 
-  return {
-    upload: up ? ["done", up.filename]
-      : state.phase === "uploading" ? ["working", "Uploading…"]
-      : ["current", "Choose a file"],
-    map: !up ? ["upcoming", "Match them to a table"]
-      : state.phase === "checking" ? ["working", `Looking at ${tableName()}…`]
-      : !a ? ["current", "Pick the destination table"]
-      : mapped ? ["done", `${a.table_name} · ${included} of ${up.columns.length} columns`]
-      : ["current", duplicateTargets().size ? "Fix the duplicate columns" : missingRequired().length ? "Map the required columns" : "Map at least one column"],
-    check: !mapped ? ["upcoming", "Review the preview"]
-      : importing || done ? ["done", warnings ? `${plural(warnings, "warning")} accepted` : "Looks good"]
-      : warnings ? ["warning", `${plural(warnings, "column")} to review`]
-      : ["done", "Looks good"],
-    import: importing ? ["working", stats?.fraction != null ? `Importing · ${Math.floor(stats.fraction * 100)}%` : "Starting…"]
-      : done ? ["done", `${plural(state.lastJob?.rows_imported ?? up?.total_rows ?? 0, "row")} imported`]
-      : state.importFailed ? ["failed", "Failed — see the result"]
-      : readiness().ok ? ["current", a?.table_exists && mode() === "replace" ? "Ready — replaces the rows" : "Ready to import"]
-      : ["upcoming", "Write to SQL Server"],
-  };
+  // 1. a file, 2. the table it goes into, 3. a sound mapping, 4. the import itself.
+  const upload = up ? ["done", up.filename]
+    : state.phase === "uploading" ? ["working", "Uploading…"]
+    : ["current", "Choose a file"];
+  const table = !up ? ["upcoming", "Pick where it goes"]
+    : state.phase === "checking" ? ["working", `Looking at ${tableName()}…`]
+    : a ? ["done", `${a.table_name} · ${how}`]
+    : ["current", "Pick where it goes"];
+  const map = !a ? ["upcoming", "Match the file to the table"]
+    : !included ? ["current", a.table_exists ? "Map at least one column" : "Include at least one column"]
+    : duplicates ? ["warning", "Fix the duplicate columns"]
+    : required ? ["warning", "Map the required columns"]
+    : warnings && !importing && !done ? ["warning", `${plural(warnings, "column")} to review`]
+    : ["done", a.table_exists ? `${included} of ${up.columns.length} columns` : `${plural(included, "column")}, types set`];
+  const run = importing ? ["working", stats?.fraction != null ? `Importing · ${Math.floor(stats.fraction * 100)}%` : "Starting…"]
+    : done ? ["done", `${plural(state.lastJob?.rows_imported ?? up?.total_rows ?? 0, "row")} imported`]
+    : state.importFailed ? ["failed", "Failed — see the result"]
+    : readiness().ok ? ["current", replacing ? "Ready — replaces the rows" : "Ready to import"]
+    : ["upcoming", "Write to SQL Server"];
+  return { upload, table, map, import: run };
 }
 
 function renderStepper() {
@@ -818,8 +819,8 @@ function renderStepper() {
 function goToStep(step) {
   const target = {
     upload: () => (state.upload ? el.fileCard : el.hero),
+    table: () => el.tableInput,
     map: () => (current() ? el.mappingPanel : el.tableInput),
-    check: () => (state.upload ? el.previewPanel : el.hero),
     import: () => el.importBtn,
   }[step]();
   target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1231,7 +1232,6 @@ function pickerKeydown(e) {
 // ── Events ─────────────────────────────────────────────
 
 el.fileInput.addEventListener("change", () => uploadFile(el.fileInput.files[0]));
-el.fileBrowse.addEventListener("click", () => el.fileInput.click());
 el.fileChange.addEventListener("click", () => el.fileInput.click());
 el.sheetSelect.addEventListener("change", changeSheet);
 el.mapSearch.addEventListener("input", () => { state.mapQuery = el.mapSearch.value; renderMapping(); });

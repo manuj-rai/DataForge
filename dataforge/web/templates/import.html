@@ -9,7 +9,7 @@
 {% block content %}
 <nav class="stepper" aria-label="Import steps">
   <ol id="stepper">
-    {% for key, icon, title, sub in [('upload', 'import', 'Upload', 'Choose a file'), ('map', 'map', 'Map columns', 'Match them to a table'), ('check', 'review', 'Check', 'Review the preview'), ('import', 'database', 'Import', 'Write to SQL Server')] %}
+    {% for key, icon, title, sub in [('upload', 'import', 'Upload', 'Choose a file'), ('table', 'database', 'Table', 'Pick where it goes'), ('map', 'map', 'Map columns', 'Match the file to the table'), ('import', 'run', 'Import', 'Write to SQL Server')] %}
     <li class="stepper__step" data-step="{{ key }}">
       <button type="button" class="stepper__button" data-step-target="{{ key }}">
         <span class="stepper__icon" aria-hidden="true"><svg class="icon"><use href="#i-{{ icon }}"/></svg></span>
@@ -60,6 +60,24 @@
         <div class="progress__meta progress__meta--sub"><span class="num" data-rate></span><span class="num" data-elapsed></span></div>
         <p class="progress__rejected num" data-rejected hidden></p>
       </div>
+    </section>
+
+    <!-- The chosen file: takes the drop zone's place once a file is loaded -->
+    <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden" tabindex="-1">
+    <section class="panel filebar" id="file-card" hidden aria-label="Source file">
+      <div class="file-card__icon" aria-hidden="true" id="file-ext">XLSX</div>
+      <div class="filebar__body">
+        <p class="file-card__name" id="file-name"></p>
+        <p class="file-card__meta num" id="file-meta"></p>
+      </div>
+      <div class="filebar__sheet" id="sheet-field" hidden>
+        <label class="field__label" for="sheet-select">Sheet</label>
+        <select id="sheet-select" class="input input--select input--sm"></select>
+      </div>
+      <button type="button" class="btn btn--secondary btn--sm" id="file-change" title="Choose another file">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Change file
+      </button>
     </section>
 
     <!-- First-run focal point -->
@@ -151,36 +169,7 @@
   </div>
 
   <!-- ── Import options (right) ── -->
-  <aside class="rail" aria-labelledby="rail-title">
-    <header class="rail__head">
-      <h2 class="rail__title" id="rail-title">Import options</h2>
-    </header>
-
-    <section class="step" id="step-file" aria-labelledby="step-file-title">
-      <h3 class="step__title" id="step-file-title">Source file</h3>
-      <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden" tabindex="-1">
-
-      <div class="step__empty" id="file-empty">
-        <p class="step__hint">No file yet — drop one anywhere on the page.</p>
-        <button type="button" class="btn btn--secondary btn--sm" id="file-browse">Browse…</button>
-      </div>
-
-      <div class="file-card" id="file-card" hidden>
-        <div class="file-card__icon" aria-hidden="true" id="file-ext">XLSX</div>
-        <div class="file-card__body">
-          <p class="file-card__name" id="file-name"></p>
-          <p class="file-card__meta num" id="file-meta"></p>
-        </div>
-        <button type="button" class="btn btn--quiet btn--icon" id="file-change" aria-label="Choose another file" title="Choose another file">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-      <div class="field sheet-field" id="sheet-field" hidden>
-        <label class="field__label" for="sheet-select">Sheet</label>
-        <select id="sheet-select" class="input input--select input--sm"></select>
-      </div>
-    </section>
-
+  <aside class="rail" aria-label="Import options">
     <section class="step" id="step-table" aria-labelledby="step-table-title">
       <h3 class="step__title" id="step-table-title"><label for="table-input">Destination table</label></h3>
       <div class="field">
