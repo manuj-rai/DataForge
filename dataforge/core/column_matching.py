@@ -18,7 +18,7 @@ class ColumnMatch:
         return "Exact match" if self.exact else f"Fuzzy {self.score:.0%}"
 
 
-def fuzzy_match(name: str, candidates, threshold: float = 0.6):
+def fuzzy_match(name: str, candidates, threshold: float = FUZZY_THRESHOLD):
     """Return (best candidate, score), or (None, 0.0) when nothing reaches ``threshold``."""
     best_name, best_score = None, 0.0
     name_lower = name.lower()
@@ -30,16 +30,34 @@ def fuzzy_match(name: str, candidates, threshold: float = 0.6):
 
 
 def auto_match_columns(file_columns, sql_columns, threshold: float = FUZZY_THRESHOLD) -> dict[str, ColumnMatch]:
-    """Suggest a SQL column for each file column: case-insensitive exact match first, then fuzzy."""
+    """Suggest a SQL column for each file column: case-insensitive exact matches first, then the
+    strongest fuzzy matches. Each SQL column is suggested at most once, so suggestions never collide."""
     matches: dict[str, ColumnMatch] = {}
+    taken: set[str] = set()
+
+    by_lower: dict[str, str] = {}
+    for sql_col in sql_columns:
+        by_lower.setdefault(sql_col.lower(), sql_col)
     for file_col in file_columns:
-        exact = next((sc for sc in sql_columns if sc.lower() == file_col.lower()), None)
-        if exact:
+        exact = by_lower.get(file_col.lower())
+        if exact and exact not in taken:
             matches[file_col] = ColumnMatch(exact, 1.0, True)
+            taken.add(exact)
+
+    candidates = []
+    for file_col in file_columns:
+        if file_col in matches:
             continue
-        best, score = fuzzy_match(file_col, sql_columns, threshold=threshold)
-        if best:
-            matches[file_col] = ColumnMatch(best, score, False)
+        for sql_col in sql_columns:
+            if sql_col in taken:
+                continue
+            score = SequenceMatcher(None, file_col.lower(), sql_col.lower()).ratio()
+            if score >= threshold:
+                candidates.append((score, file_col, sql_col))
+    for score, file_col, sql_col in sorted(candidates, key=lambda c: -c[0]):
+        if file_col not in matches and sql_col not in taken:
+            matches[file_col] = ColumnMatch(sql_col, score, False)
+            taken.add(sql_col)
     return matches
 
 

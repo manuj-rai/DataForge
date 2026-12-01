@@ -3,8 +3,8 @@ import time
 import pytest
 
 from dataforge.config import DatabaseConfig, Settings
-from dataforge.services import ImportService
 from dataforge.web import create_app
+from tests.conftest import FakeSqlClient
 
 HEADERS = {"X-Requested-With": "fetch"}
 DB = DatabaseConfig(server="db01", name="crm", user="app", password="s3cret-pw")
@@ -12,10 +12,10 @@ DB = DatabaseConfig(server="db01", name="crm", user="app", password="s3cret-pw")
 
 @pytest.fixture
 def make_client(tables, client_factory, tmp_path):
-    def make(database=DB, url_prefix=""):
+    def make(database=DB, url_prefix="", reject=None):
         settings = Settings(database=database, instance_dir=tmp_path / "instance", log_dir=tmp_path / "logs",
                             url_prefix=url_prefix)
-        app = create_app(settings, importer=ImportService(client_factory))
+        app = create_app(settings, client_factory=lambda db: FakeSqlClient(tables, reject=reject), env_file=tmp_path / ".env")
         app.testing = True
         return app.test_client()
 
@@ -127,7 +127,7 @@ def test_without_database_the_api_explains(make_client, contacts_csv):
     client = make_client(DatabaseConfig())
     assert "No database connected" in client.get("/").get_data(as_text=True)
     res = client.get("/api/tables")
-    assert res.status_code == 503 and ".env" in res.get_json()["error"]
+    assert res.status_code == 503 and "Settings" in res.get_json()["error"]
     # Previewing a file still works.
     assert upload(client, contacts_csv).status_code == 200
 
@@ -152,3 +152,92 @@ def test_served_under_a_url_prefix(make_client):
     assert client.get("/DataForge/api/history").status_code == 200  # IIS paths are case-insensitive
     # A proxy that already stripped the prefix still works.
     assert client.get("/healthz").status_code == 200
+
+
+# ── Types, sheets and rejected rows ───────────────────
+
+def test_upload_reports_detected_types_and_security_headers(client, tmp_path):
+    path = tmp_path / "typed.csv"
+    path.write_text("id,price,joined,zip\n1,9.50,2024-01-02,01234\n2,10,2024-02-03,56789\n", encoding="utf-8")
+    res = upload(client, path)
+    profiles = res.get_json()["profiles"]
+    assert {c: p["type"] for c, p in profiles.items()} == {
+        "id": "INT", "price": "DECIMAL(18,2)", "joined": "DATE", "zip": "NVARCHAR(MAX)",
+    }
+    assert res.headers["X-Frame-Options"] == "DENY"
+
+
+def test_new_table_uses_chosen_types_and_converts_values(client, tables, tmp_path):
+    path = tmp_path / "typed.csv"
+    path.write_text("id,price,note\n1,9.50,a\n2,10,b\n", encoding="utf-8")
+    up = upload(client, path).get_json()
+    res = client.post("/api/imports", json={
+        "upload_id": up["upload_id"], "table_name": "Typed", "column_types": {"note": "nvarchar(20)"},
+    }, headers=HEADERS)
+    job = wait_for(client, res.get_json()["job_id"])
+    assert job["state"] == "succeeded", job
+    assert tables["dbo.Typed"]["columns"] == [("id", "INT"), ("price", "DECIMAL(18,2)"), ("note", "NVARCHAR(20)")]
+    assert tables["dbo.Typed"]["rows"][0]["id"] == 1  # converted from the text "1"
+
+
+def test_unsupported_column_type_is_rejected(client, contacts_csv):
+    up = upload(client, contacts_csv).get_json()
+    res = client.post("/api/imports", json={
+        "upload_id": up["upload_id"], "table_name": "X", "column_types": {"email": "INT); DROP TABLE y; --"},
+    }, headers=HEADERS)
+    assert res.status_code == 400 and "Unsupported" in res.get_json()["error"]
+
+
+def test_choose_another_excel_sheet(client, tmp_path):
+    import pandas as pd
+
+    path = tmp_path / "book.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({"a": [1]}).to_excel(writer, sheet_name="Notes", index=False)
+        pd.DataFrame({"email": ["x@y.z", "q@r.s"]}).to_excel(writer, sheet_name="Data", index=False)
+    up = upload(client, path).get_json()
+    assert up["sheets"] == ["Notes", "Data"] and up["sheet"] == "Notes"
+    data = client.get(f"/api/uploads/{up['upload_id']}?sheet=Data").get_json()
+    assert data["columns"] == ["email"] and data["total_rows"] == 2
+    assert client.get(f"/api/uploads/{up['upload_id']}?sheet=Nope").status_code == 400
+
+
+def test_identity_and_required_columns(client, tables, contacts_csv):
+    from dataforge.db import TableColumn
+
+    tables["dbo.People"] = {"columns": [
+        TableColumn("email", "nvarchar(255)", identity=True),          # SQL Server fills it: never suggested
+        TableColumn("Email", "nvarchar(255)", nullable=False),          # required
+        TableColumn("FirstName", "nvarchar(100)"),
+    ], "rows": []}
+    up = upload(client, contacts_csv).get_json()
+    analysis = client.post("/api/analyze", json={"upload_id": up["upload_id"], "table_name": "People"}, headers=HEADERS).get_json()
+    assert analysis["suggestions"]["email"]["column"] == "Email"
+    assert [c["required"] for c in analysis["table_columns"]] == [False, True, False]
+
+    res = client.post("/api/imports", json={"upload_id": up["upload_id"], "table_name": "People",
+                                            "mapping": {"first_name": "FirstName"}}, headers=HEADERS)
+    job = wait_for(client, res.get_json()["job_id"])
+    assert job["state"] == "failed" and "Required column not filled: Email" in job["error"]
+
+
+def test_every_row_rejected_is_a_failure_and_keeps_the_upload(make_client, contacts_csv):
+    client = make_client(reject=lambda row: "Cannot insert the value NULL into column 'id'")
+    up = upload(client, contacts_csv).get_json()
+    res = client.post("/api/imports", json={"upload_id": up["upload_id"], "table_name": "Contacts",
+                                            "mapping": {"email": "Email"}}, headers=HEADERS)
+    job = wait_for(client, res.get_json()["job_id"])
+    assert job["state"] == "failed" and job["rows_imported"] == 0 and "rejected all 3 rows" in job["error"]
+    assert any("Row 2 rejected" in entry["message"] for entry in job["logs"])
+    # The upload is kept so the mapping can be fixed and the import retried.
+    assert client.post("/api/analyze", json={"upload_id": up["upload_id"], "table_name": "Contacts"}, headers=HEADERS).status_code == 200
+
+
+def test_history_csv_export_neutralises_formulas(client):
+    from dataforge.web.context import services
+
+    with client.application.app_context():
+        services().history.record({"file_name": "=HYPERLINK(\"x\")", "table_name": "dbo.A", "state": "succeeded"})
+    res = client.get("/api/history.csv")
+    assert res.mimetype == "text/csv"
+    assert "'=HYPERLINK" in res.get_data(as_text=True)

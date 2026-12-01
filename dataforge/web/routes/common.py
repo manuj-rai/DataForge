@@ -4,6 +4,8 @@ import math
 
 from flask import abort, request
 
+from ...core.types import to_text
+
 
 def json_body() -> dict:
     data = request.get_json(silent=True)
@@ -13,11 +15,12 @@ def json_body() -> dict:
 
 
 def cell_to_json(value):
+    """A cell as the preview shows it — the same text a text column would receive."""
     if value is None:
         return None
     if isinstance(value, float) and not math.isfinite(value):
         return None
-    return str(value)
+    return to_text(value)
 
 
 def frame_to_json(df) -> dict:

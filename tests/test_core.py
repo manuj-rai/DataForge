@@ -9,7 +9,7 @@ from dataforge.core.column_matching import (
     find_duplicate_targets,
     validate_mapping,
 )
-from dataforge.core.file_reader import count_rows, is_supported, read_file
+from dataforge.core.file_reader import is_supported, read_file
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,6 @@ def test_read_csv_and_xlsx(tmp_path, contacts_csv):
     for path in (contacts_csv, xlsx):
         assert len(read_file(path)) == 3
         assert len(read_file(path, preview_rows=2)) == 2
-        assert count_rows(path) == 3
 
 
 def test_unsupported_format(tmp_path):

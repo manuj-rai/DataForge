@@ -1,16 +1,20 @@
 import pandas as pd
 import pytest
 
+from dataforge.db.sql_server import TableColumn
+
 
 class FakeSqlClient:
     """In-memory stand-in for SqlServerClient, with SQL Server's transactional TRUNCATE semantics.
 
-    ``tables``: {"schema.table": {"columns": [(name, type)], "rows": [dict, ...]}}
+    ``tables``: {"schema.table": {"columns": [(name, type) or TableColumn], "rows": [dict, ...]}}
+    ``reject``: a function(row dict) -> error message or None, to make SQL Server reject rows.
     """
 
-    def __init__(self, tables, fail_insert: bool = False):
+    def __init__(self, tables, fail_insert: bool = False, reject=None):
         self.tables = tables
         self.fail_insert = fail_insert
+        self.reject = reject
         self._uncommitted_truncate = None
 
     def __enter__(self):
@@ -26,28 +30,37 @@ class FakeSqlClient:
         return name in self.tables
 
     def get_existing_columns(self, name):
-        return list(self.tables[name]["columns"])
+        return [c if isinstance(c, TableColumn) else TableColumn(*c) for c in self.tables[name]["columns"]]
 
     def get_all_tables(self):
         return sorted(self.tables)
 
-    def create_table(self, name, df):
-        self.tables[name] = {"columns": [(c, "nvarchar(MAX)") for c in df.columns], "rows": []}
+    def create_table(self, name, df, column_types=None):
+        types = column_types or {}
+        self.tables[name] = {"columns": [(c, types.get(c, "NVARCHAR(MAX)")) for c in df.columns], "rows": []}
 
     def truncate_table(self, name, commit=True):
         if not commit:
             self._uncommitted_truncate = (name, list(self.tables[name]["rows"]))
         self.tables[name]["rows"].clear()
 
-    def insert_data(self, name, df, progress_callback=None, row_fallback=True):
+    def insert_data(self, name, df, progress_callback=None, row_fallback=True, error_callback=None):
         if self.fail_insert:
             self._rollback()
             raise RuntimeError("Conversion failed when converting the nvarchar value 'abc' to data type int.")
-        self.tables[name]["rows"].extend(df.to_dict("records"))
+        failed = 0
+        for i, row in enumerate(df.to_dict("records")):
+            error = self.reject(row) if self.reject else None
+            if error:
+                failed += 1
+                if error_callback:
+                    error_callback(i, error)
+            else:
+                self.tables[name]["rows"].append(row)
         self._uncommitted_truncate = None  # committed
         if progress_callback:
             progress_callback(len(df), len(df))
-        return 0
+        return failed
 
     def _rollback(self):
         if self._uncommitted_truncate:

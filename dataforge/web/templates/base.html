@@ -1,14 +1,33 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-default-theme="{{ ui_theme }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>{% block title %}{% endblock %} · {{ app_name }}</title>
+  <script>
+    // Apply the chosen theme before the first paint, so the page never flashes the wrong one.
+    (function () {
+      var root = document.documentElement, theme;
+      try { theme = localStorage.getItem("dataforge.theme"); } catch (e) {}
+      if (theme !== "light" && theme !== "dark" && theme !== "system") theme = root.getAttribute("data-default-theme");
+      if (theme === "light" || theme === "dark") root.setAttribute("data-theme", theme);
+    })();
+  </script>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/dataforge.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v={{ version }}">
 </head>
 <body data-root="{{ request.script_root }}">
   <a class="skip-link" href="#main">Skip to content</a>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-import" viewBox="0 0 16 16"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-history" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5M8 5v3l2 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 16 16"><path d="M2.5 4.5h6m3 0h2m-11 7h2m3 0h6M10 3v3m-4 4v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-system" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 13.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-light" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.5m0 10v1.5M1.5 8H3m10 0h1.5M3.4 3.4l1 1m7.2 7.2 1 1m0-9.2-1 1m-7.2 7.2-1 1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-dark" viewBox="0 0 16 16"><path d="M13.2 9.6A5.5 5.5 0 0 1 6.4 2.8a5.5 5.5 0 1 0 6.8 6.8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  </svg>
 
   <header class="topbar">
     <a class="brand" href="{{ url_for('pages.import_page') }}" aria-label="{{ app_name }} — home">
@@ -18,26 +37,40 @@
 
     <nav class="nav" aria-label="Main">
       {% for key, label, endpoint in [('import', 'Import', 'pages.import_page'), ('history', 'History', 'pages.history_page'), ('settings', 'Settings', 'pages.settings_page')] %}
-        <a class="nav__link{% if active == key %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if active == key %} aria-current="page"{% endif %}>{{ label }}</a>
+        <a class="nav__link{% if active == key %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if active == key %} aria-current="page"{% endif %}>
+          <svg class="icon" aria-hidden="true"><use href="#i-{{ key }}"/></svg><span class="nav__label">{{ label }}</span>
+        </a>
       {% endfor %}
     </nav>
 
-    {% if db_configured %}
-      <a class="target" href="{{ url_for('pages.settings_page') }}" title="Imports write to this database">
-        <span class="target__dot" aria-hidden="true"></span>
-        <span class="target__db mono">{{ db_target.database }}</span>
-        <span class="target__server mono">{{ db_target.server }}</span>
-      </a>
-    {% else %}
-      <a class="target target--off" href="{{ url_for('pages.settings_page') }}">
-        <span class="target__dot" aria-hidden="true"></span>No database
-      </a>
-    {% endif %}
+    <div class="topbar__end">
+      {% if db_configured %}
+        <a class="target" href="{{ url_for('pages.settings_page') }}" title="Imports write to this database">
+          <span class="target__dot" aria-hidden="true"></span>
+          <span class="target__db mono">{{ db_target.database }}</span>
+          <span class="target__server mono">{{ db_target.server }}</span>
+        </a>
+      {% else %}
+        <a class="target target--off" href="{{ url_for('pages.settings_page') }}#group-database">
+          <span class="target__dot" aria-hidden="true"></span>Connect a database
+        </a>
+      {% endif %}
+
+      <div class="theme-switch" id="theme-switch" role="radiogroup" aria-label="Theme">
+        {% for value, label in [('system', 'Match the device'), ('light', 'Light'), ('dark', 'Dark')] %}
+          <button type="button" role="radio" aria-checked="false" data-theme-value="{{ value }}" title="{{ label }}" aria-label="{{ label }}">
+            <svg class="icon" aria-hidden="true"><use href="#i-{{ value }}"/></svg>
+          </button>
+        {% endfor %}
+      </div>
+    </div>
   </header>
 
   <div id="main">
     {% block content %}{% endblock %}
   </div>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
   {% block scripts %}{% endblock %}
 </body>

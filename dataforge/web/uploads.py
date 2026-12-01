@@ -60,13 +60,43 @@ class UploadStore:
             name = json.loads(self._meta_path(upload_id).read_text(encoding="utf-8"))["name"]
         except (OSError, ValueError, KeyError):
             name = path.name
-        return StoredUpload(upload_id, name, path, path.stat().st_size)
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:  # deleted a moment ago
+            raise UploadNotFound(upload_id) from None
+        return StoredUpload(upload_id, name, path, size)
 
     def delete(self, upload_id: str) -> None:
         if not isinstance(upload_id, str) or not _UPLOAD_ID.match(upload_id):
             return
         for path in self.root.glob(f"{upload_id}.*"):
             path.unlink(missing_ok=True)
+
+    def list(self) -> list[StoredUpload]:
+        """Stored uploads, newest first."""
+        if not self.root.exists():
+            return []
+        found = []
+        for path in self.root.iterdir():
+            upload_id = path.stem
+            if path.suffix.lower() in SUPPORTED_EXTENSIONS and _UPLOAD_ID.match(upload_id):
+                try:
+                    found.append((path.stat().st_mtime, self.get(upload_id)))
+                except (UploadNotFound, OSError):
+                    continue
+        return [upload for _, upload in sorted(found, key=lambda item: item[0], reverse=True)]
+
+    def modified_at(self, upload: StoredUpload) -> float:
+        return upload.path.stat().st_mtime
+
+    def purge(self, keep: set[str] = frozenset()) -> int:
+        """Delete every stored upload except the ids in ``keep``. Returns how many were deleted."""
+        removed = 0
+        for upload in self.list():
+            if upload.id not in keep:
+                self.delete(upload.id)
+                removed += 1
+        return removed
 
     def prune(self) -> None:
         """Delete uploads older than the retention period."""

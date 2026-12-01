@@ -1,6 +1,6 @@
 [project]
 name = "dataforge"
-version = "2.1.0"
+version = "2.2.0"
 description = "DataForge — a self-hosted web tool for importing Excel and CSV files into SQL Server"
 readme = "README.md"
 requires-python = ">=3.10"

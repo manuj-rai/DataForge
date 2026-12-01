@@ -10,15 +10,18 @@ from enum import Enum
 
 import pandas as pd
 
+from ..config import CSV_DELIMITERS, ImportDefaults
 from ..core.cleaning import prepare_dataframe
 from ..core.column_matching import ColumnMatch, auto_match_columns, validate_mapping
-from ..core.file_reader import count_rows, read_file
-from ..db.sql_server import SqlServerClient, split_table_name
+from ..core.file_reader import ReadOptions, list_sheets, read_file
+from ..core.types import ColumnProfile, convert_frame, normalize_sql_type, profile_frame
+from ..db.sql_server import SqlServerClient, TableColumn, split_table_name
 
 logger = logging.getLogger(__name__)
 
 ColumnMapping = dict[str, str | None]  # file column -> SQL column (None = skip)
 ClientFactory = Callable[[], SqlServerClient]
+MAX_REPORTED_ROW_ERRORS = 5
 
 
 class ImportMode(str, Enum):
@@ -34,11 +37,36 @@ class StatusKind(str, Enum):
 
 
 @dataclass(frozen=True)
+class ImportOptions:
+    """How files are read and how new tables are typed (from the import settings)."""
+    encoding: str = "auto"
+    delimiter: str | None = None
+    null_values: tuple[str, ...] = ()
+    column_types: str = "infer"   # infer | text
+    text_size: str = "max"        # max | fit
+
+    @classmethod
+    def from_defaults(cls, imports: ImportDefaults) -> "ImportOptions":
+        return cls(
+            encoding=imports.csv_encoding,
+            delimiter=CSV_DELIMITERS.get(imports.csv_delimiter),
+            null_values=imports.null_values,
+            column_types=imports.column_types,
+            text_size=imports.text_size,
+        )
+
+    def read_options(self, sheet: str | None = None) -> ReadOptions:
+        return ReadOptions(encoding=self.encoding, delimiter=self.delimiter, sheet=sheet)
+
+
+@dataclass(frozen=True)
 class ImportRequest:
     file_path: str
     table_name: str
     mode: ImportMode = ImportMode.APPEND
-    mapping: ColumnMapping | None = None  # required when the table already exists
+    mapping: ColumnMapping | None = None        # required when the table already exists
+    column_types: dict[str, str] | None = None  # new table: file column -> SQL type (missing = detected)
+    sheet: str | None = None                    # Excel sheet; None = the first
 
 
 @dataclass(frozen=True)
@@ -51,16 +79,19 @@ class ImportResult:
 
 @dataclass(frozen=True)
 class FileSummary:
-    total_rows: int | None
+    total_rows: int
     columns: list[str]
     preview: pd.DataFrame
+    profiles: dict[str, ColumnProfile] = field(default_factory=dict)
+    sheets: list[str] = field(default_factory=list)
+    sheet: str | None = None
 
 
 @dataclass(frozen=True)
 class TableAnalysis:
     table_name: str
     exists: bool
-    columns: list[tuple[str, str]] = field(default_factory=list)
+    columns: list[TableColumn] = field(default_factory=list)
     suggestions: dict[str, ColumnMatch] = field(default_factory=dict)
 
 
@@ -85,8 +116,9 @@ def qualify_table_name(name: str, default_schema: str = "dbo") -> str:
 
 
 class ImportService:
-    def __init__(self, client_factory: ClientFactory):
+    def __init__(self, client_factory: ClientFactory, options: ImportOptions | None = None):
         self._client_factory = client_factory
+        self.options = options or ImportOptions()
 
     # ── Read-only helpers ───────────────────────
 
@@ -98,18 +130,34 @@ class ImportService:
         with self._client_factory() as db:
             return db.get_all_tables()
 
-    @staticmethod
-    def summarize_file(file_path: str, preview_rows: int) -> FileSummary:
-        preview = prepare_dataframe(read_file(file_path, preview_rows=preview_rows))
-        return FileSummary(total_rows=count_rows(file_path), columns=list(preview.columns), preview=preview)
+    def load(self, file_path: str, sheet: str | None = None, preview_rows: int | None = None) -> pd.DataFrame:
+        """Read and clean a file — exactly what an import would insert."""
+        raw = read_file(file_path, preview_rows=preview_rows, options=self.options.read_options(sheet))
+        return prepare_dataframe(raw, self.options.null_values)
 
-    def analyze(self, file_path: str, table_name: str, fuzzy_threshold: float) -> TableAnalysis:
-        file_columns = list(prepare_dataframe(read_file(file_path, preview_rows=1)).columns)
+    def summarize_file(self, file_path: str, preview_rows: int, sheet: str | None = None) -> FileSummary:
+        """Row count, cleaned preview and a type profile of every column (reads the whole file once)."""
+        sheets = list_sheets(file_path)
+        if sheet is not None and sheet not in sheets:
+            raise ValueError(f"The workbook has no sheet named '{sheet}'.")
+        df = self.load(file_path, sheet)
+        return FileSummary(
+            total_rows=len(df),
+            columns=list(df.columns),
+            preview=df.head(preview_rows),
+            profiles=profile_frame(df, self.options.column_types, self.options.text_size),
+            sheets=sheets,
+            sheet=sheet if sheet is not None else (sheets[0] if sheets else None),
+        )
+
+    def analyze(self, file_path: str, table_name: str, fuzzy_threshold: float, sheet: str | None = None) -> TableAnalysis:
+        file_columns = list(self.load(file_path, sheet, preview_rows=1).columns)
         with self._client_factory() as db:
             if not db.table_exists(table_name):
                 return TableAnalysis(table_name, exists=False)
             columns = db.get_existing_columns(table_name)
-        suggestions = auto_match_columns(file_columns, [name for name, _ in columns], threshold=fuzzy_threshold)
+        targets = [c.name for c in columns if c.insertable]
+        suggestions = auto_match_columns(file_columns, targets, threshold=fuzzy_threshold)
         return TableAnalysis(table_name, exists=True, columns=columns, suggestions=suggestions)
 
     # ── The import ──────────────────────────────
@@ -118,6 +166,7 @@ class ImportService:
         """Run the import. Raises on failure; nothing is written if validation fails."""
         listener = listener or ImportListener()
         table = request.table_name
+        rejected: list[tuple[int, str]] = []
 
         def status(message: str, kind: StatusKind = StatusKind.WORKING) -> None:
             listener.on_status(message, kind)
@@ -130,11 +179,17 @@ class ImportService:
             listener.on_progress(done, total)
             status(f"Inserting rows… {done:,} of {total:,}")
 
+        def row_error(index: int, message: str) -> None:
+            rejected.append((index, message))
+            if len(rejected) <= MAX_REPORTED_ROW_ERRORS:
+                # +2: spreadsheet rows count from 1 and the first row holds the headers.
+                log(f"Row {index + 2} rejected: {message}", "WARN")
+
         status("Reading file…")
-        df = prepare_dataframe(read_file(request.file_path))
+        df = self.load(request.file_path, request.sheet)
         total = len(df)
         listener.on_progress(0, total)
-        log(f"Loaded {total:,} rows × {len(df.columns)} columns.")
+        log(f"Loaded {total:,} rows × {len(df.columns)} columns" + (f" from sheet '{request.sheet}'." if request.sheet else "."))
 
         status("Connecting to SQL Server…")
         with self._client_factory() as db:
@@ -146,16 +201,25 @@ class ImportService:
                 log(f"Table '{table}' exists with {len(columns)} columns.")
                 if request.mapping is None:
                     raise ValueError(f"Table '{table}' already exists — a column mapping is required.")
-                df = self.apply_mapping(df, request.mapping, [name for name, _ in columns])
+                insertable = [c for c in columns if c.insertable]
+                df = self.apply_mapping(df, request.mapping, [c.name for c in insertable])
                 if df.columns.empty:
                     raise ValueError("No columns are mapped — map at least one column.")
+                missing = [c.name for c in insertable if c.required and c.name not in df.columns]
+                if missing:
+                    raise ValueError(f"Required column{'s' if len(missing) > 1 else ''} not filled: {', '.join(missing)}. "
+                                     "SQL Server would reject every row — map a file column to each.")
                 log(f"Mapped {len(df.columns)} columns: {', '.join(df.columns)}")
+                types = {c.name: c.type for c in columns if c.name in df.columns}
+                df = convert_frame(df, types)
             else:
                 if request.mapping is not None:
                     df = self.select_columns(df, request.mapping)
+                types = self.new_column_types(df, request.column_types)
                 status("Creating table…")
-                db.create_table(table, df)
-                log(f"Table '{table}' created with {len(df.columns)} NVARCHAR(MAX) columns.")
+                db.create_table(table, df, types)
+                log(f"Table '{table}' created: " + ", ".join(f"{c} {t}" for c, t in types.items()))
+                df = convert_frame(df, types)
 
             # Replace: truncate and insert commit together, so a failed insert rolls back
             # to the original rows instead of leaving an empty table.
@@ -166,17 +230,35 @@ class ImportService:
                 log(f"Table '{table}' will be truncated (replace mode) — committed together with the insert.", "WARN")
 
             status("Inserting rows…")
-            failed = db.insert_data(table, df, progress_callback=progress, row_fallback=not replacing)
+            failed = db.insert_data(table, df, progress_callback=progress, row_fallback=not replacing,
+                                    error_callback=row_error)
 
         imported = total - failed
         listener.on_progress(total, total)
         if failed:
-            status(f"Imported {imported:,} rows into '{table}' — {failed:,} failed", StatusKind.WARNING)
-            log(f"{failed:,} rows were rejected by SQL Server and skipped. Details are in the server log.", "WARN")
+            more = failed - min(failed, MAX_REPORTED_ROW_ERRORS)
+            if more:
+                log(f"…and {more:,} more rejected rows. Details are in the server log.", "WARN")
+            kind = StatusKind.ERROR if not imported else StatusKind.WARNING
+            status(f"Imported {imported:,} rows into '{table}' — {failed:,} rejected", kind)
         else:
             status(f"Imported {imported:,} rows into '{table}'", StatusKind.SUCCESS)
         log(f"Done — {imported:,} rows imported into '{table}'.")
         return ImportResult(table_name=table, rows_imported=imported, rows_failed=failed, table_created=not exists)
+
+    def new_column_types(self, df: pd.DataFrame, requested: dict[str, str] | None) -> dict[str, str]:
+        """SQL type for each column of a new table: the requested type, else the detected one."""
+        requested = requested or {}
+        profiles = None
+        types: dict[str, str] = {}
+        for col in df.columns:
+            if requested.get(col):
+                types[col] = normalize_sql_type(requested[col])
+                continue
+            if profiles is None:
+                profiles = profile_frame(df, self.options.column_types, self.options.text_size)
+            types[col] = profiles[col].sql_type
+        return types
 
     @staticmethod
     def apply_mapping(df: pd.DataFrame, mapping: ColumnMapping, sql_columns: list[str]) -> pd.DataFrame:

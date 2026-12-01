@@ -10,7 +10,8 @@
       4. creates/updates the app pool (No Managed Code) and either
            - an application under an existing site (default: http://localhost/dataforge), or
            - a dedicated site on its own port (-AppPath "/" -Port 8085)
-      5. grants the app pool identity read access to the project, and write access to instance\ and logs\
+      5. grants the app pool identity read access to the project, write access to instance\ and logs\,
+         and modify access to .env (which only administrators, SYSTEM and the app pool can read)
       6. restarts the app pool and checks /healthz
 
     Run it from an elevated PowerShell.
@@ -155,6 +156,12 @@ try {
     $identity = "IIS AppPool\$AppPoolName"
     icacls $AppRoot /grant "${identity}:(OI)(CI)RX" /Q | Out-Null
     foreach ($dir in "instance", "logs") { icacls (Join-Path $AppRoot $dir) /grant "${identity}:(OI)(CI)M" /Q | Out-Null }
+    # .env holds the database password: only administrators, SYSTEM, the person running this script and the
+    # app pool may read it. The installer keeps access because, under UAC, a non-elevated editor can't use the
+    # Administrators grant. The app pool may modify it so the Settings page can save (SETTINGS_EDITABLE=false turns that off).
+    $installer = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    icacls $EnvFile /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" "${installer}:M" "${identity}:M" /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not restrict access to $EnvFile (icacls exit code $LASTEXITCODE)." }
 
     # ── 6. Restart and check ───────────────────────────────────────
     Write-Step "Restarting"

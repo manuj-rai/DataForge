@@ -2,7 +2,14 @@
 
 from ..config import DatabaseConfig
 from .connection import build_connection_string
-from .sql_server import SqlServerClient, qualified_table_name, quote_identifier, split_table_name
+from .sql_server import (
+    SqlServerClient,
+    TableColumn,
+    qualified_table_name,
+    quote_identifier,
+    short_error,
+    split_table_name,
+)
 
 
 def create_client(db: DatabaseConfig) -> SqlServerClient:
@@ -11,9 +18,11 @@ def create_client(db: DatabaseConfig) -> SqlServerClient:
 
 __all__ = [
     "SqlServerClient",
+    "TableColumn",
     "build_connection_string",
     "create_client",
     "qualified_table_name",
     "quote_identifier",
+    "short_error",
     "split_table_name",
 ]

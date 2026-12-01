@@ -5,7 +5,7 @@ import logging
 from flask import Flask, abort, jsonify, request
 from werkzeug.exceptions import HTTPException
 
-from . import imports, pages, settings
+from . import imports, maintenance, pages, settings
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,7 @@ def register_routes(app: Flask) -> None:
     app.register_blueprint(pages.bp)
     app.register_blueprint(imports.bp)
     app.register_blueprint(settings.bp)
+    app.register_blueprint(maintenance.bp)
 
     # CSRF guard: browsers can't attach a custom header to a cross-site request without a CORS
     # preflight (which this app never grants), so requiring one blocks cross-site form posts.
@@ -21,6 +22,14 @@ def register_routes(app: Flask) -> None:
     def _require_fetch_header():
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("X-Requested-With") != "fetch":
             abort(403, "Missing X-Requested-With header.")
+
+    @app.after_request
+    def _security_headers(response):
+        # Nothing here is meant to be framed (that would let another page trick a click on "Replace").
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
 
     @app.errorhandler(413)
     def _too_large(e):

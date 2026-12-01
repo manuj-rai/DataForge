@@ -2,19 +2,23 @@
 {% block title %}Import{% endblock %}
 
 {% block content %}
-<main class="workbench" id="workbench" data-db-configured="{{ 'true' if db_configured else 'false' }}" data-max-mb="{{ max_upload_mb }}">
+<main class="workbench" id="workbench"
+      data-db-configured="{{ 'true' if db_configured else 'false' }}"
+      data-max-mb="{{ max_upload_mb }}"
+      data-type-choices='{{ type_choices|tojson }}'>
 
   <!-- ── Left rail: the three decisions, then the commit ── -->
   <aside class="rail" aria-label="Import settings">
     <section class="step" id="step-file">
       <header class="step__head">
         <span class="step__no">1</span>
-        <h2 class="step__title">Source file</h2>
+        <h2 class="step__title">Choose a file</h2>
       </header>
+      <p class="step__lead">Excel or CSV, with column names in the first row.</p>
       <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden" tabindex="-1">
 
       <div class="step__empty" id="file-empty">
-        <p class="step__hint">No file yet — drop one anywhere on the page.</p>
+        <p class="step__hint">Drop it anywhere on the page.</p>
         <button type="button" class="btn btn--secondary btn--sm" id="file-browse">Browse files…</button>
       </div>
 
@@ -28,13 +32,18 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
+      <div class="field sheet-field" id="sheet-field" hidden>
+        <label class="field__label" for="sheet-select">Sheet</label>
+        <select id="sheet-select" class="input input--select input--sm"></select>
+      </div>
     </section>
 
     <section class="step" id="step-table">
       <header class="step__head">
         <span class="step__no">2</span>
-        <h2 class="step__title">Target table</h2>
+        <h2 class="step__title">Pick the table</h2>
       </header>
+      <p class="step__lead">An existing table, or a new name to create one.</p>
       <div class="field">
         <div class="field__row">
           <input type="text" id="table-input" class="input mono" list="table-list" autocomplete="off" spellcheck="false"
@@ -42,23 +51,24 @@
           <button type="button" class="btn btn--secondary" id="table-check" disabled>Check</button>
         </div>
         <datalist id="table-list"></datalist>
-        <p class="field__note" id="table-note">{% if db_configured %}Loading tables…{% else %}Connect a database to choose a table.{% endif %}</p>
+        <p class="field__note" id="table-note">{% if db_configured %}Loading tables…{% else %}Connect a database in Settings to choose a table.{% endif %}</p>
       </div>
     </section>
 
     <section class="step" id="step-mode">
       <header class="step__head">
         <span class="step__no">3</span>
-        <h2 class="step__title">Mode</h2>
+        <h2 class="step__title">Add or replace?</h2>
       </header>
+      <p class="step__lead">What happens to rows already in the table.</p>
       <div class="segmented" role="radiogroup" aria-label="Import mode">
         <label class="segmented__opt">
           <input type="radio" name="mode" value="append" {% if defaults.mode == 'append' %}checked{% endif %}>
-          <span>Append</span>
+          <span>Append<small>keep existing rows</small></span>
         </label>
         <label class="segmented__opt segmented__opt--danger">
           <input type="radio" name="mode" value="replace" {% if defaults.mode == 'replace' %}checked{% endif %}>
-          <span>Replace</span>
+          <span>Replace<small>empty the table first</small></span>
         </label>
       </div>
       <p class="field__note" id="mode-note"></p>
@@ -70,6 +80,7 @@
         <div><dt>Columns</dt><dd class="num" id="sum-cols">—</dd></div>
         <div class="summary__wide"><dt>Into</dt><dd class="mono" id="sum-table">—</dd></div>
       </dl>
+      <ul class="plan" id="plan" hidden aria-label="What will happen"></ul>
 
       <button type="button" class="btn btn--primary btn--block" id="import-btn" disabled>Import</button>
       <p class="commit__reason" id="import-reason">Choose a file to begin.</p>
@@ -98,10 +109,10 @@
     {% if not db_configured %}
     <div class="banner banner--warn" role="status">
       <div>
-        <p class="banner__title">No database connected</p>
-        <p class="banner__body">DataForge reads its connection from <code>.env</code> — set <code>DB_SERVER</code>, <code>DB_NAME</code>, <code>DB_USER</code> and <code>DB_PASSWORD</code>, then restart. You can still preview files.</p>
+        <p class="banner__title">No database connected yet</p>
+        <p class="banner__body">Add the SQL Server connection on the Settings page — you can test it there before saving. Until then you can still preview files.</p>
       </div>
-      <a class="btn btn--secondary btn--sm" href="{{ url_for('pages.settings_page') }}">Settings</a>
+      <a class="btn btn--secondary btn--sm" href="{{ url_for('pages.settings_page') }}#group-database">Open Settings</a>
     </div>
     {% endif %}
 
@@ -113,9 +124,9 @@
       <span class="hero__title" id="hero-title">Drop a spreadsheet to start</span>
       <span class="hero__hint">or <u>browse your files</u> · .xlsx, .xls or .csv · up to {{ max_upload_mb }} MB</span>
       <ol class="hero__steps">
-        <li><b>Preview</b> the cleaned data</li>
-        <li><b>Match</b> columns to a table</li>
-        <li><b>Import</b> — append or replace</li>
+        <li><b>Preview</b><span>See the cleaned data before anything is written.</span></li>
+        <li><b>Match columns</b><span>DataForge suggests where each column goes.</span></li>
+        <li><b>Import</b><span>Append or replace — every run is recorded.</span></li>
       </ol>
     </label>
 
@@ -130,10 +141,10 @@
       <div class="toolbar" id="mapping-toolbar">
         <div class="filters" role="group" aria-label="Show columns" id="mapping-filters"></div>
         <div class="legend" id="mapping-legend">
-          <span class="legend__item"><i class="swatch swatch--exact"></i>Exact</span>
-          <span class="legend__item"><i class="swatch swatch--fuzzy"></i>Suggested</span>
-          <span class="legend__item"><i class="swatch swatch--manual"></i>Your choice</span>
-          <span class="legend__item"><i class="swatch swatch--skip"></i>Skipped</span>
+          <span class="legend__item" title="Same name as the table column"><i class="swatch swatch--exact"></i>Exact</span>
+          <span class="legend__item" title="A similar name — check it"><i class="swatch swatch--fuzzy"></i>Suggested</span>
+          <span class="legend__item" title="You chose this column"><i class="swatch swatch--manual"></i>Your choice</span>
+          <span class="legend__item" title="Not imported"><i class="swatch swatch--skip"></i>Skipped</span>
         </div>
       </div>
       <div class="map" id="map" role="table" aria-label="File columns and where they go"></div>
@@ -175,8 +186,8 @@
   <form method="dialog">
     <h2 class="confirm__title" id="confirm-title">Replace every row?</h2>
     <p class="confirm__body">
-      <span class="mono" id="confirm-table"></span> will be <strong>truncated</strong> and refilled with
-      <span class="num" id="confirm-rows"></span> rows. If the insert fails, the original rows are kept.
+      All current rows in <span class="mono" id="confirm-table"></span> will be <strong>deleted</strong> and replaced with
+      <span class="num" id="confirm-rows"></span> rows from this file. If anything goes wrong, the original rows are kept.
     </p>
     <div class="confirm__actions">
       <button class="btn btn--secondary" value="cancel" autofocus>Cancel</button>

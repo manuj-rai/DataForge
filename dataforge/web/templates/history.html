@@ -6,16 +6,20 @@
   <header class="page__head">
     <div>
       <h1 class="page__title">History</h1>
-      <p class="page__sub">Every import run on this server, newest first.</p>
+      <p class="page__sub">Every import run on this server, newest first — what went where, and how it ended.</p>
     </div>
     <div class="page__tools">
-      <input type="search" class="input input--sm" id="history-search" placeholder="Filter by file or table…" aria-label="Filter history">
+      <a class="btn btn--secondary btn--sm" href="{{ url_for('imports.history_csv') }}" download>Export CSV</a>
       <button type="button" class="btn btn--secondary btn--sm" id="history-refresh">Refresh</button>
     </div>
   </header>
 
   <section class="panel">
     <div class="stats" id="history-stats" hidden></div>
+    <div class="history-filters" id="history-filters" hidden>
+      <div class="filters" role="group" aria-label="Show imports" id="history-states"></div>
+      <input type="search" class="input input--sm" id="history-search" placeholder="Filter by file or table…" aria-label="Filter history">
+    </div>
     <div class="empty" id="history-empty">
       <p class="empty__title" id="history-empty-title">Loading…</p>
       <p class="empty__body" id="history-empty-body"></p>

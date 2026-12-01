@@ -29,6 +29,7 @@ class ImportJob:
     table_name: str
     file_name: str
     mode: str
+    upload_id: str = ""
     state: str = "running"  # running | succeeded | partial | failed
     message: str = "Starting…"
     status_kind: str = StatusKind.WORKING.value
@@ -44,7 +45,8 @@ class ImportJob:
 
     @property
     def finished(self) -> bool:
-        return self.state != "running"
+        """True once the outcome is final *and* its cleanup and history entry are done."""
+        return self.finished_at is not None
 
     def add_log(self, message: str, level: str = "INFO") -> None:
         self.logs.append({"time": time.strftime("%H:%M:%S"), "level": level, "message": message})
@@ -68,11 +70,11 @@ class ImportJob:
             "log_cursor": since + len(logs),
         }
 
-    def history_entry(self) -> dict:
+    def history_entry(self, ended: float | None = None) -> dict:
         return {
             "id": self.id,
             "started_at": datetime.fromtimestamp(self.started_at, timezone.utc).isoformat(),
-            "duration_s": round((self.finished_at or time.time()) - self.started_at, 1),
+            "duration_s": round((ended or self.finished_at or time.time()) - self.started_at, 1),
             "file_name": self.file_name,
             "table_name": self.table_name,
             "mode": self.mode,
@@ -112,6 +114,10 @@ class JobRegistry:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def running_upload_ids(self) -> set[str]:
+        with self._lock:
+            return {j.upload_id for j in self._jobs.values() if not j.finished and j.upload_id}
+
     def start(
         self,
         job: ImportJob,
@@ -134,7 +140,12 @@ class JobRegistry:
             job.rows_imported = result.rows_imported
             job.rows_failed = result.rows_failed
             job.table_created = result.table_created
-            job.state = "partial" if result.rows_failed else "succeeded"
+            if result.rows_failed and not result.rows_imported:
+                # Nothing went in: report a failure (and keep the upload) so the mapping can be fixed and retried.
+                job.state = "failed"
+                job.error = f"SQL Server rejected all {result.rows_failed:,} rows — see the activity log for why."
+            else:
+                job.state = "partial" if result.rows_failed else "succeeded"
         except Exception as e:
             logger.exception("Import job %s failed", job.id)
             job.state = "failed"
@@ -143,11 +154,15 @@ class JobRegistry:
             job.status_kind = StatusKind.ERROR.value
             job.add_log(str(e), "ERROR")
         finally:
-            job.finished_at = time.time()
+            ended = time.time()
+            if job.state == "running":  # work() raised something that isn't an Exception
+                job.state = "failed"
             if cleanup:
                 self._safely(cleanup, job)
             if self._on_finished:
-                self._safely(self._on_finished, job.history_entry())
+                self._safely(self._on_finished, job.history_entry(ended))
+            # Last: pollers see "finished" only after the upload is cleaned up and the history is written.
+            job.finished_at = ended
 
     @staticmethod
     def _safely(hook, arg) -> None:
@@ -162,5 +177,5 @@ class JobRegistry:
             del self._jobs[job_id]
 
 
-def new_job(table_name: str, file_name: str, mode: str) -> ImportJob:
-    return ImportJob(id=uuid.uuid4().hex, table_name=table_name, file_name=file_name, mode=mode)
+def new_job(table_name: str, file_name: str, mode: str, upload_id: str = "") -> ImportJob:
+    return ImportJob(id=uuid.uuid4().hex, table_name=table_name, file_name=file_name, mode=mode, upload_id=upload_id)

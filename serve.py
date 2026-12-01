@@ -23,7 +23,7 @@ def check(settings) -> int:
     db = settings.database
     print(f"{APP_NAME} {__version__}")
     if not db.is_configured:
-        print("[FAIL] Database is not configured — set DB_SERVER, DB_NAME, DB_USER and DB_PASSWORD in .env")
+        print("[FAIL] Database is not configured — set DB_SERVER, DB_NAME, DB_USER and DB_PASSWORD in .env (or on the Settings page)")
         return 1
     print(f"  Connecting to {db.name or '(connection string)'} on {db.server or '(connection string)'}...")
     try:

@@ -1,59 +1,175 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
 
+{% macro field_row(f, editable) %}
+{% set disabled = (not editable) or f.locked %}
+<div class="setting{% if f.locked %} is-locked{% endif %}" data-key="{{ f.key }}" data-kind="{{ f.kind }}"{% if f.restart %} data-restart="true"{% endif %}
+     {% if f.show_if %}data-show-if-key="{{ f.show_if[0] }}" data-show-if-value="{{ f.show_if[1] }}"{% endif %}>
+  <div>
+    <label class="setting__label" for="f-{{ f.key }}">
+      {{ f.label }}
+      {% if f.locked %}<span class="tag tag--muted" title="Set in the server environment (e.g. IIS web.config), which takes precedence over .env">set by the server</span>{% endif %}
+      {% if f.pending_restart %}<span class="tag tag--caution">saved · restart to apply</span>{% elif f.restart %}<span class="tag tag--muted">applies after a restart</span>{% endif %}
+    </label>
+    {% if f.help %}<p class="setting__help">{{ f.help }}</p>{% endif %}
+    <code class="setting__key">{{ f.key }}</code>
+  </div>
+  <div class="setting__control">
+    {% if f.kind == 'toggle' %}
+      <label class="switch">
+        <input type="checkbox" role="switch" id="f-{{ f.key }}" name="{{ f.key }}" {% if f.value|lower in ('1', 'true', 'yes', 'on') %}checked{% endif %} {% if disabled %}disabled{% endif %}>
+        <span class="switch__track" aria-hidden="true"></span><span class="switch__text"></span>
+      </label>
+    {% elif f.kind in ('select', 'driver') %}
+      <select class="input input--select" id="f-{{ f.key }}" name="{{ f.key }}" {% if disabled %}disabled{% endif %}>
+        {% for c in f.choices %}<option value="{{ c.value }}" {% if c.value == f.value %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+      </select>
+    {% elif f.kind == 'range' %}
+      <div class="range">
+        <input type="range" id="f-{{ f.key }}" name="{{ f.key }}" min="{{ f.min }}" max="{{ f.max }}" step="{{ f.step }}" value="{{ f.value }}" {% if disabled %}disabled{% endif %}>
+        <output for="f-{{ f.key }}"></output>
+      </div>
+    {% elif f.kind == 'number' %}
+      <div class="input-unit">
+        <input class="input num" type="number" inputmode="numeric" id="f-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
+               {% if f.min is not none %}min="{{ f.min|int }}"{% endif %} {% if f.max is not none %}max="{{ f.max|int }}"{% endif %} {% if disabled %}disabled{% endif %}>
+        {% if f.unit %}<span>{{ f.unit }}</span>{% endif %}
+      </div>
+    {% elif f.kind == 'secret' %}
+      <div class="setting__secret">
+        <input class="input" type="password" id="f-{{ f.key }}" name="{{ f.key }}" autocomplete="new-password" spellcheck="false"
+               data-placeholder="{{ 'Saved — type to replace' if f.is_set else 'Not set' }}"
+               placeholder="{{ 'Saved — type to replace' if f.is_set else 'Not set' }}" {% if disabled %}disabled{% endif %}>
+        {% if f.is_set and not disabled %}<button type="button" class="btn btn--quiet btn--sm" data-clear-secret>Remove</button>{% endif %}
+      </div>
+    {% else %}
+      <input class="input{% if f.kind == 'path' %} mono{% endif %}" type="text" id="f-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
+             placeholder="{{ f.placeholder }}" spellcheck="false" {% if disabled %}disabled{% endif %}>
+    {% endif %}
+    <p class="setting__error" role="alert" hidden></p>
+  </div>
+</div>
+{% endmacro %}
+
 {% block content %}
-<main class="page">
+<main class="page" id="settings-page" data-editable="{{ 'true' if form.editable else 'false' }}">
   <header class="page__head">
     <div>
       <h1 class="page__title">Settings</h1>
       <p class="page__sub">
-        Read from environment variables and <code>{{ overview.env_file }}</code>{% if not overview.env_file_exists %} <span class="tag tag--warn">file not found</span>{% endif %}.
-        To change a value, edit that file and restart {{ app_name }} — on IIS, recycle the app pool.
+        Saved to <code>{{ form.env_file }}</code>{% if not form.env_file_exists %} <span class="tag tag--caution">created when you save</span>{% endif %}.
+        Changes apply as soon as you save, except the folders and URL prefix, which need a restart.
       </p>
     </div>
   </header>
 
+  {% if not form.editable %}
+  <div class="banner banner--info" role="status">
+    <div>
+      <p class="banner__title">Read-only</p>
+      <p class="banner__body">An administrator turned off editing from the browser (<code>SETTINGS_EDITABLE=false</code>). Change values in the .env file on the server.</p>
+    </div>
+  </div>
+  {% endif %}
+  {% if form.config_error %}
+  <div class="banner banner--error" role="alert">
+    <div>
+      <p class="banner__title">The configuration has a problem</p>
+      <p class="banner__body">{{ form.config_error.message }}. DataForge keeps running with the last good settings until it's fixed.</p>
+    </div>
+  </div>
+  {% endif %}
+  {% if form.restart_required %}
+  <div class="banner banner--warn" role="status">
+    <div>
+      <p class="banner__title">Restart to finish applying changes</p>
+      <p class="banner__body">{{ form.restart_required|join(', ') }} changed. Restart DataForge — on IIS, recycle the app pool — to use the new value{{ 's' if form.restart_required|length > 1 }}.</p>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="settings-layout">
     <nav class="toc" aria-label="Settings sections">
       <a class="toc__link" href="#connection">Connection test</a>
-      {% for group in overview.groups %}<a class="toc__link" href="#group-{{ group.id }}">{{ group.title }}</a>{% endfor %}
+      {% for group in form.groups %}<a class="toc__link" href="#group-{{ group.id }}" data-group="{{ group.id }}">{{ group.title }}</a>{% endfor %}
+      {% if form.editable %}<div class="toc__sep"></div><a class="toc__link" href="#maintenance">Maintenance</a>{% endif %}
     </nav>
 
-    <div class="settings-stack">
+    <form class="settings-stack" id="settings-form" novalidate autocomplete="off">
       <section class="panel conn" id="connection">
         <div class="conn__main">
-          <span class="conn__dot{% if not overview.configured %} is-off{% endif %}" id="conn-dot" aria-hidden="true"></span>
+          <span class="conn__dot{% if not form.configured %} is-off{% endif %}" id="conn-dot" aria-hidden="true"></span>
           <div>
             <h2 class="panel__title">Database connection</h2>
             <p class="panel__sub" id="conn-status">
-              {% if overview.configured %}Configured. Run a test to confirm {{ app_name }} can reach it.{% else %}Not configured — set the DB_* values in .env.{% endif %}
+              {% if form.configured %}Saved. Test it to confirm {{ app_name }} can reach the server.{% else %}Not set up yet — fill in the Database section below, test it, then save.{% endif %}
             </p>
           </div>
         </div>
-        <button type="button" class="btn btn--primary" id="conn-test" {% if not overview.configured %}disabled{% endif %}>Test connection</button>
+        <button type="button" class="btn btn--primary" id="conn-test">Test connection</button>
         <dl class="conn__info" id="conn-info" hidden></dl>
       </section>
 
-      {% for group in overview.groups %}
-      <section class="panel" id="group-{{ group.id }}" aria-labelledby="title-{{ group.id }}">
+      {% for group in form.groups %}
+      <section class="panel" id="group-{{ group.id }}" data-group="{{ group.id }}" aria-labelledby="title-{{ group.id }}">
         <header class="panel__head">
-          <h2 class="panel__title" id="title-{{ group.id }}">{{ group.title }}</h2>
-        </header>
-        <dl class="settings__list">
-          {% for item in group['items'] %}
-          <div class="settings__row">
-            <dt class="settings__label">{{ item.label }}</dt>
-            <dd class="settings__value">
-              <span class="settings__val mono{% if not item.is_set %} is-unset{% endif %}">{{ item.value if item.is_set or item.secret else 'not set' }}</span>
-              <code class="settings__key">{{ item.key }}</code>
-              {% if item.hint %}<span class="settings__hint">{{ item.hint }}</span>{% endif %}
-            </dd>
+          <div>
+            <h2 class="panel__title" id="title-{{ group.id }}">{{ group.title }}</h2>
+            <p class="panel__sub">{{ group.description }}</p>
           </div>
-          {% endfor %}
-        </dl>
+        </header>
+        {% for f in group.fields %}{{ field_row(f, form.editable) }}{% endfor %}
       </section>
       {% endfor %}
-    </div>
+
+      {% if form.editable %}
+      <section class="panel" id="maintenance" aria-labelledby="title-maintenance">
+        <header class="panel__head">
+          <div>
+            <h2 class="panel__title" id="title-maintenance">Maintenance</h2>
+            <p class="panel__sub">Housekeeping for this server: stored files, the import history and the log.</p>
+          </div>
+        </header>
+        <div class="tools">
+          <div class="tool">
+            <div><p class="tool__value" id="mt-uploads">—</p><p class="tool__label" id="mt-uploads-label">stored uploads</p></div>
+            <button type="button" class="btn btn--secondary btn--sm" id="mt-purge" disabled>Delete stored uploads…</button>
+          </div>
+          <div class="tool">
+            <div><p class="tool__value" id="mt-history">—</p><p class="tool__label">imports in the history</p></div>
+            <button type="button" class="btn btn--danger-quiet btn--sm" id="mt-clear" disabled>Clear history…</button>
+          </div>
+          <div class="tool">
+            <div><p class="tool__value" id="mt-log">—</p><p class="tool__label">current log file</p></div>
+            <a class="btn btn--quiet btn--sm" href="#server-log">View the log</a>
+          </div>
+        </div>
+        <div class="logview-head" id="server-log">
+          <div>
+            <p class="panel__title">Server log</p>
+            <p class="panel__sub mono" id="log-path"></p>
+          </div>
+          <div class="panel__tools">
+            <select id="log-level" class="input input--select input--sm" aria-label="Log detail">
+              <option value="">Everything</option>
+              <option value="warning">Warnings and errors</option>
+              <option value="error">Errors only</option>
+            </select>
+            <button type="button" class="btn btn--secondary btn--sm" id="log-refresh">Refresh</button>
+          </div>
+        </div>
+        <pre class="logview" id="logview" tabindex="0" aria-label="Server log"></pre>
+      </section>
+      {% endif %}
+
+      <div class="savebar" id="savebar" hidden>
+        <p class="savebar__text"><span id="savebar-count"></span><small id="savebar-note"></small></p>
+        <div class="savebar__actions">
+          <button type="button" class="btn btn--quiet btn--sm" id="discard">Discard</button>
+          <button type="submit" class="btn btn--ember btn--sm" id="save">Save changes</button>
+        </div>
+      </div>
+    </form>
   </div>
 </main>
 {% endblock %}

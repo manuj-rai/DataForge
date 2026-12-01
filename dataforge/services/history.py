@@ -40,6 +40,17 @@ class ImportHistory:
                 break
         return entries
 
+    def count(self) -> int:
+        with self._lock:
+            return len(self._read_lines())
+
+    def clear(self) -> int:
+        """Delete every entry. Returns how many there were."""
+        with self._lock:
+            removed = len(self._read_lines())
+            self.path.unlink(missing_ok=True)
+        return removed
+
     def _read_lines(self) -> list[str]:
         if not self.path.exists():
             return []

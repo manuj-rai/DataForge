@@ -1,92 +1,186 @@
-"""Settings: a read-only overview of the effective configuration, and a connection test.
+"""Settings: view and edit the configuration (.env) and test the database connection.
 
-Configuration comes from environment variables / .env and can't be changed from the browser.
+Changes are validated, written to .env and applied straight away (folders and the URL prefix
+need a restart). Values set in the real environment — e.g. IIS web.config — win over .env and
+are shown read-only. Secrets are write-only: the browser is only told whether they are set.
 """
 
 import logging
+import os
 import time
 
-from flask import Blueprint, jsonify
+import pyodbc
+from flask import Blueprint, abort, current_app, jsonify, make_response, request
 
-from ...config import ENV_FILE, Settings
-from ..context import services
+from ...config import ConfigError, DatabaseConfig, Settings, read_env_file
+from ...env_file import update_env_file
+from ..context import AppServices, services
+from ..runtime import apply_settings, pending_restart
+from ..settings_catalog import CONNECTION_TARGET_KEYS, FIELDS, GROUPS
+from .common import json_body
 
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("settings", __name__, url_prefix="/api/settings")
 
-
-def _item(key: str, label: str, value, *, secret: bool = False, hint: str = "") -> dict:
-    if secret:
-        display, is_set = ("•••••••• set" if value else "not set"), bool(value)
-    elif isinstance(value, bool):
-        display, is_set = ("yes" if value else "no"), True
-    else:
-        display = "" if value is None else str(value)
-        is_set = bool(display)
-    return {"key": key, "label": label, "value": display, "is_set": is_set, "secret": secret, "hint": hint}
+READ_ONLY_MESSAGE = "Settings are read-only here (SETTINGS_EDITABLE=false). Edit the .env file on the server instead."
 
 
-def settings_overview(s: Settings) -> dict:
-    """Configuration grouped for display. Secrets are reduced to set / not set."""
-    db = s.database
-    database = [
-        _item("DB_SERVER", "Server", db.server),
-        _item("DB_NAME", "Database", db.name),
-        _item("DB_DRIVER", "ODBC driver", db.driver),
-        _item("DB_AUTH", "Authentication", "Windows — app pool identity" if db.auth == "windows" else "SQL login"),
-    ]
-    if db.auth == "sql":
-        database += [
-            _item("DB_USER", "User", db.user),
-            _item("DB_PASSWORD", "Password", db.password, secret=True),
-        ]
-    database += [
-        _item("DB_ENCRYPT", "Encrypt connection", db.encrypt),
-        _item("DB_TRUST_SERVER_CERTIFICATE", "Trust server certificate", db.trust_server_certificate),
-        _item("DB_TIMEOUT", "Login timeout", f"{db.timeout} s"),
-    ]
-    if db.connection_string_override:
-        database.insert(0, _item("DB_CONNECTION_STRING", "Full connection string", True, secret=True,
-                                 hint="Set — it replaces every other DB_* value."))
+def _field_error(message: str, field: str = ""):
+    abort(make_response(jsonify(error=message, field=field), 400))
+
+
+def installed_drivers() -> list[str]:
+    try:
+        return [d for d in pyodbc.drivers() if "SQL Server" in d]
+    except Exception:  # pragma: no cover - the ODBC driver manager is missing
+        return []
+
+
+def settings_form(s: AppServices) -> dict:
+    """Every setting with its current value and where that value comes from. Secrets are reduced to is_set."""
+    file_values = read_env_file(s.env_file)
+    try:
+        configured = Settings.from_env({**file_values, **os.environ})
+        config_error = None
+    except ConfigError as e:
+        configured, config_error = None, {"message": str(e), "field": e.key}
+    restart = pending_restart(s.settings, configured) if configured else []
+    drivers = installed_drivers()
+
+    groups = []
+    for group in GROUPS:
+        fields = []
+        for f in group.fields:
+            locked = f.key in os.environ
+            raw = os.environ[f.key] if locked else file_values.get(f.key)
+            item = {
+                "key": f.key, "label": f.label, "kind": f.kind, "help": f.help, "placeholder": f.placeholder,
+                "restart": f.restart, "pending_restart": f.key in restart, "show_if": f.show_if,
+                "min": f.min, "max": f.max, "step": f.step, "unit": f.unit,
+                "source": "environment" if locked else "file" if f.key in file_values else "default",
+                "locked": locked,
+            }
+            if f.kind == "secret":
+                item.update(value="", is_set=bool(raw))
+            else:
+                item["value"] = raw.strip() if raw not in (None, "") else f.default
+            if f.kind == "select":
+                item["value"] = item["value"].lower()  # config values are case-insensitive: 'Replace' = 'replace'
+                item["choices"] = [{"value": v, "label": label} for v, label in f.choices]
+                if item["value"] not in {v for v, _ in f.choices}:
+                    item["choices"].append({"value": item["value"], "label": f"{item['value']} (not valid)"})
+            elif f.kind == "driver":
+                options = drivers + ([item["value"]] if item["value"] and item["value"] not in drivers else [])
+                item["choices"] = [
+                    {"value": d, "label": d if d in drivers else f"{d} (not installed)"} for d in options
+                ]
+            fields.append(item)
+        groups.append({"id": group.id, "title": group.title, "description": group.description, "fields": fields})
 
     return {
-        "configured": db.is_configured,
-        "env_file": str(ENV_FILE),
-        "env_file_exists": ENV_FILE.exists(),
-        "groups": [
-            {"id": "database", "title": "Database", "items": database},
-            {"id": "imports", "title": "Import defaults", "items": [
-                _item("DEFAULT_SCHEMA", "Default schema", s.imports.schema,
-                      hint=f"A table name without a schema, like 'Contacts', becomes '{s.imports.schema}.Contacts'."),
-                _item("DEFAULT_IMPORT_MODE", "Default mode", s.imports.mode.capitalize()),
-                _item("DEFAULT_PREVIEW_ROWS", "Preview rows", s.imports.preview_rows),
-                _item("FUZZY_MATCH_THRESHOLD", "Fuzzy match threshold", f"{s.imports.fuzzy_threshold:.0%}",
-                      hint="How similar a column name must be before DataForge suggests it."),
-            ]},
-            {"id": "hosting", "title": "Hosting", "items": [
-                _item("URL_PREFIX", "URL prefix", s.url_prefix or "/",
-                      hint="Set by install.ps1 when DataForge runs as an IIS application, e.g. /dataforge."),
-            ]},
-            {"id": "storage", "title": "Uploads & storage", "items": [
-                _item("MAX_UPLOAD_MB", "Max upload size", f"{s.max_upload_mb} MB",
-                      hint="On IIS, re-run install.ps1 after changing this so web.config's request limit matches."),
-                _item("UPLOAD_RETENTION_HOURS", "Unused uploads kept for", f"{s.upload_retention_hours} h"),
-                _item("INSTANCE_DIR", "Data folder", s.instance_dir, hint="Uploads and import history."),
-                _item("LOG_DIR", "Log folder", s.log_dir),
-                _item("LOG_LEVEL", "Log level", s.log_level.lower()),
-            ]},
-        ],
+        "editable": s.settings.settings_editable,
+        "env_file": str(s.env_file),
+        "env_file_exists": s.env_file.exists(),
+        "configured": s.settings.database.is_configured,
+        "config_error": config_error,
+        "restart_required": restart,
+        "groups": groups,
     }
+
+
+def _updates_from(values) -> dict[str, str | None]:
+    """Browser values -> .env updates. A secret left empty is kept; None removes a value (back to default)."""
+    if not isinstance(values, dict):
+        abort(400, "Expected 'values': an object of setting -> value.")
+    updates: dict[str, str | None] = {}
+    for key, raw in values.items():
+        field = FIELDS.get(key)
+        if field is None:
+            _field_error(f"Unknown setting: {key}", key)
+        if key in os.environ:
+            _field_error(f"{key} is set by the server environment (e.g. web.config) and can't be changed here.", key)
+        if raw is not None and not isinstance(raw, (str, int, float, bool)):
+            _field_error(f"{key} must be text, a number or true/false.", key)
+        if isinstance(raw, bool):
+            raw = "true" if raw else "false"
+        text = None if raw is None else str(raw)
+        if text is not None and ("\n" in text or "\r" in text):
+            _field_error(f"{field.label} can't contain line breaks.", key)
+        if field.kind == "secret":
+            if text is None:
+                updates[key] = None
+            elif text != "":
+                updates[key] = text  # not stripped: spaces can be part of a password
+        else:
+            text = (text or "").strip()
+            updates[key] = text or None
+    return updates
+
+
+def _require_password_for_new_target(old: DatabaseConfig, new: DatabaseConfig, updates: dict) -> None:
+    """Never send the saved password to a server, database or login it wasn't saved for."""
+    if new.connection_string_override or new.auth != "sql" or not new.password or updates.get("DB_PASSWORD"):
+        return
+    changed = [key for key, attr in zip(CONNECTION_TARGET_KEYS, ("server", "name", "user", "driver", "auth"))
+               if getattr(old, attr) != getattr(new, attr)]
+    if changed:
+        _field_error("Type the password again: it's needed when the server, database, user or driver changes, "
+                     "so the saved password is never sent anywhere new.", "DB_PASSWORD")
+
+
+def _candidate(s: AppServices, values) -> tuple[dict[str, str | None], Settings]:
+    """The settings that would result from saving ``values`` — validated, but not written."""
+    updates = _updates_from(values)
+    merged = {**read_env_file(s.env_file), **updates}
+    try:
+        candidate = Settings.from_env({**{k: v for k, v in merged.items() if v is not None}, **os.environ})
+    except ConfigError as e:
+        _field_error(str(e), e.key)
+    _require_password_for_new_target(s.settings.database, candidate.database, updates)
+    return updates, candidate
+
+
+@bp.get("")
+def get_settings():
+    return jsonify(settings_form(services()))
+
+
+@bp.put("")
+def save_settings():
+    s = services()
+    if not s.settings.settings_editable:
+        abort(403, READ_ONLY_MESSAGE)
+    updates, candidate = _candidate(s, json_body().get("values"))
+    restart = []
+    if updates:
+        try:
+            update_env_file(s.env_file, updates)
+        except OSError as e:
+            logger.exception("Could not write %s", s.env_file)
+            abort(500, f"Could not write {s.env_file.name}: {e.strerror or e}. Check the app's write permission.")
+        logger.info("Settings changed from the web: %s", ", ".join(sorted(updates)))  # names only, never values
+        restart = apply_settings(current_app._get_current_object(), candidate)
+    return jsonify(saved=sorted(updates), restart_required=restart, form=settings_form(services()))
 
 
 @bp.post("/test-connection")
 def test_connection():
-    if not services().settings.database.is_configured:
-        return jsonify(ok=False, error="No database is configured.")
+    """Test the saved connection, or — with ``values`` — the unsaved values in the form."""
+    s = services()
+    body = request.get_json(silent=True) or {}
+    values = body.get("values") if isinstance(body, dict) else None
+    if values:
+        if not s.settings.settings_editable:
+            abort(403, READ_ONLY_MESSAGE)
+        settings = _candidate(s, values)[1]
+    else:
+        settings = s.settings
+    if not settings.database.is_configured:
+        return jsonify(ok=False, error="Fill in the server, the database and how to sign in first.")
     started = time.perf_counter()
     try:
-        info = services().importer.server_info()
+        info = s.make_importer(settings).server_info()
     except Exception as e:
         logger.warning("Connection test failed: %s", e)
         return jsonify(ok=False, error=str(e), elapsed_ms=round((time.perf_counter() - started) * 1000))

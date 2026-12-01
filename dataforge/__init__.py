@@ -10,6 +10,6 @@ Package layout:
     web/        Flask app: pages, JSON API, background jobs
 """
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 APP_NAME = "DataForge"
 APP_TAGLINE = "Excel & CSV → SQL Server"

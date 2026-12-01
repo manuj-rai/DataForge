@@ -70,3 +70,19 @@ def test_url_prefix_is_normalised(raw, expected):
 def test_url_prefix_rejects_odd_characters():
     with pytest.raises(ConfigError, match="URL_PREFIX"):
         Settings.from_env({"URL_PREFIX": "/data forge?x=1"})
+
+
+def test_env_example_is_valid():
+    from dataforge.config import PROJECT_ROOT, read_env_file
+
+    s = Settings.from_env(read_env_file(PROJECT_ROOT / ".env.example"))
+    assert s.imports.column_types == "infer" and s.settings_editable and s.ui_theme == "system"
+
+
+def test_new_settings_validate():
+    with pytest.raises(ConfigError, match="CSV_ENCODING") as e:
+        Settings.from_env({"CSV_ENCODING": "klingon"})
+    assert e.value.key == "CSV_ENCODING"
+    s = Settings.from_env({"NULL_VALUES": " NULL, n/a ,, - ", "CSV_DELIMITER": "Semicolon", "SETTINGS_EDITABLE": "no"})
+    assert s.imports.null_values == ("null", "n/a", "-") and s.imports.csv_delimiter == "semicolon"
+    assert not s.settings_editable
