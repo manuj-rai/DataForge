@@ -57,7 +57,7 @@ def settings_form(s: AppServices) -> dict:
             item = {
                 "key": f.key, "label": f.label, "kind": f.kind, "help": f.help, "placeholder": f.placeholder,
                 "restart": f.restart, "pending_restart": f.key in restart, "show_if": f.show_if,
-                "min": f.min, "max": f.max, "step": f.step, "unit": f.unit,
+                "min": f.min, "max": f.max, "step": f.step, "unit": f.unit, "wide": f.wide, "advanced": f.advanced,
                 "source": "environment" if locked else "file" if f.key in file_values else "default",
                 "locked": locked,
             }
@@ -65,18 +65,24 @@ def settings_form(s: AppServices) -> dict:
                 item.update(value="", is_set=bool(raw))
             else:
                 item["value"] = raw.strip() if raw not in (None, "") else f.default
-            if f.kind == "select":
+            if f.kind in ("select", "choice"):
                 item["value"] = item["value"].lower()  # config values are case-insensitive: 'Replace' = 'replace'
-                item["choices"] = [{"value": v, "label": label} for v, label in f.choices]
+                item["choices"] = []
+                for value, label in f.choices:
+                    title, _, description = label.partition(" — ")
+                    description = description[:1].upper() + description[1:]
+                    item["choices"].append({"value": value, "label": label, "title": title, "description": description})
                 if item["value"] not in {v for v, _ in f.choices}:
-                    item["choices"].append({"value": item["value"], "label": f"{item['value']} (not valid)"})
+                    bad = f"{item['value']} (not valid)"
+                    item["choices"].append({"value": item["value"], "label": bad, "title": bad, "description": ""})
             elif f.kind == "driver":
                 options = drivers + ([item["value"]] if item["value"] and item["value"] not in drivers else [])
                 item["choices"] = [
                     {"value": d, "label": d if d in drivers else f"{d} (not installed)"} for d in options
                 ]
             fields.append(item)
-        groups.append({"id": group.id, "title": group.title, "description": group.description, "fields": fields})
+        groups.append({"id": group.id, "title": group.title, "description": group.description,
+                       "icon": group.icon, "summary": group.summary, "fields": fields})
 
     return {
         "editable": s.settings.settings_editable,

@@ -1,18 +1,18 @@
 {% extends "base.html" %}
 {% block title %}History{% endblock %}
 
+{% block heading %}
+<h1 class="masthead__title">History</h1>
+<p class="masthead__sub">Every import run on this server, newest first — what went where, and how it ended.</p>
+{% endblock %}
+
+{% block masthead_tools %}
+<a class="btn btn--secondary btn--sm" href="{{ url_for('imports.history_csv') }}" download>Export CSV</a>
+<button type="button" class="btn btn--secondary btn--sm" id="history-refresh">Refresh</button>
+{% endblock %}
+
 {% block content %}
 <main class="page">
-  <header class="page__head">
-    <div>
-      <h1 class="page__title">History</h1>
-      <p class="page__sub">Every import run on this server, newest first — what went where, and how it ended.</p>
-    </div>
-    <div class="page__tools">
-      <a class="btn btn--secondary btn--sm" href="{{ url_for('imports.history_csv') }}" download>Export CSV</a>
-      <button type="button" class="btn btn--secondary btn--sm" id="history-refresh">Refresh</button>
-    </div>
-  </header>
 
   <section class="panel">
     <div class="stats" id="history-stats" hidden></div>
@@ -20,11 +20,11 @@
       <div class="filters" role="group" aria-label="Show imports" id="history-states"></div>
       <input type="search" class="input input--sm" id="history-search" placeholder="Filter by file or table…" aria-label="Filter history">
     </div>
-    <div class="empty" id="history-empty">
-      <p class="empty__title" id="history-empty-title">Loading…</p>
+    <div class="empty" id="history-empty" hidden>
+      <p class="empty__title" id="history-empty-title"></p>
       <p class="empty__body" id="history-empty-body"></p>
     </div>
-    <div class="grid-wrap grid-wrap--flat" id="history-wrap" hidden>
+    <div class="grid-wrap grid-wrap--flat" id="history-wrap" aria-busy="true">
       <table class="grid grid--history">
         <thead>
           <tr>
@@ -32,7 +32,19 @@
             <th class="is-num">Rows</th><th class="is-num">Took</th><th>Result</th>
           </tr>
         </thead>
-        <tbody id="history-body"></tbody>
+        <tbody id="history-body">
+          {% for _ in range(5) %}
+          <tr class="is-skeleton" aria-hidden="true">
+            <td><span class="skeleton" style="width: 64px"></span></td>
+            <td><span class="skeleton" style="width: 150px"></span></td>
+            <td><span class="skeleton" style="width: 120px"></span></td>
+            <td><span class="skeleton" style="width: 50px"></span></td>
+            <td><span class="skeleton" style="width: 44px; margin-left: auto"></span></td>
+            <td><span class="skeleton" style="width: 32px; margin-left: auto"></span></td>
+            <td><span class="skeleton" style="width: 78px; height: 20px; border-radius: 999px"></span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
       </table>
     </div>
   </section>

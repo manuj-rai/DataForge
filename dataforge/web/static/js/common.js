@@ -41,6 +41,55 @@ export async function api(method, path, body) {
   return data;
 }
 
+// POST a FormData with upload progress (fetch can't report it). onProgress gets
+// {phase: "upload", loaded, total} while sending, then {phase: "processing"} once the server has it all.
+export function sendFile(path, form, { onProgress, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", ROOT + path);
+    xhr.setRequestHeader("X-Requested-With", "fetch");
+    xhr.upload.addEventListener("progress", (e) => {
+      onProgress?.({ phase: "upload", loaded: e.loaded, total: e.lengthComputable ? e.total : null });
+    });
+    xhr.upload.addEventListener("load", () => onProgress?.({ phase: "processing" }));
+    xhr.addEventListener("load", () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+      const fallback = xhr.status === 404
+        ? "The server refused the upload — the file is probably larger than its limit."
+        : `${xhr.status} ${xhr.statusText}`;
+      reject(new ApiError((data && data.error) || fallback, xhr.status, data));
+    });
+    xhr.addEventListener("error", () => reject(new ApiError("The upload failed — check the connection and try again.", 0)));
+    xhr.addEventListener("abort", () => reject(new ApiError("Upload cancelled.", 0, { cancelled: true })));
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(form);
+  });
+}
+
+// Show that a button's action is running: spinner, optional label, no second click.
+export function setBusy(button, busy, label) {
+  if (!button) return;
+  if (busy) {
+    if (button.dataset.idleLabel === undefined) button.dataset.idleLabel = button.textContent;
+    if (label) button.textContent = label;
+  } else if (button.dataset.idleLabel !== undefined) {
+    button.textContent = button.dataset.idleLabel;
+    delete button.dataset.idleLabel;
+  }
+  button.classList.toggle("is-loading", busy);
+  button.disabled = busy;
+  if (busy) button.setAttribute("aria-busy", "true");
+  else button.removeAttribute("aria-busy");
+}
+
+// A small "loading" line: spinner + text, for notes under fields.
+export function loadingNote(node, text) {
+  node.className = "field__note";
+  node.replaceChildren(make("span", "spinner"), text);
+}
+
 export const fmt = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
 
 export function formatBytes(bytes) {
@@ -143,15 +192,17 @@ export function confirmAction({ title, body, confirm = "Confirm", danger = true 
 
 const THEME_KEY = "dataforge.theme";
 
+const THEMES = ["system", "light", "dark"];
+
 function currentThemeChoice() {
   const saved = stored(THEME_KEY);
-  if (saved === "light" || saved === "dark" || saved === "system") return saved;
+  if (THEMES.includes(saved)) return saved;
   return document.documentElement.dataset.defaultTheme || "system";
 }
 
 export function applyTheme(choice, remember = true) {
   const root = document.documentElement;
-  if (choice === "light" || choice === "dark") root.dataset.theme = choice;
+  if (choice !== "system" && THEMES.includes(choice)) root.dataset.theme = choice;
   else delete root.dataset.theme;
   if (remember) stored(THEME_KEY, choice);
   document.querySelectorAll("#theme-switch [data-theme-value]").forEach((b) => {
@@ -178,5 +229,56 @@ function initThemeSwitch() {
   });
 }
 
+// ── Sidebar: how many imports are running right now ────
+
+let badgeTimer = null;
+
+async function watchRunningImports() {
+  const badge = $("running-badge");
+  if (!badge) return;
+  clearTimeout(badgeTimer);
+  try {
+    const { jobs } = await api("GET", "/api/imports");
+    badge.hidden = !jobs.length;
+    badge.textContent = jobs.length;
+    badge.title = `${jobs.length} ${jobs.length === 1 ? "import" : "imports"} running now`;
+    // Poll only while something runs; a page that starts an import calls this again.
+    if (jobs.length) badgeTimer = setTimeout(watchRunningImports, 4000);
+  } catch { /* not important enough to report */ }
+}
+export const refreshRunningBadge = watchRunningImports;
+
+// ── Sidebar: labels, or icons only ─────────────────────
+
+const SIDEBAR_KEY = "dataforge.sidebar";
+const LAPTOP = window.matchMedia("(max-width: 1280px)");
+
+// Icons only when the person chose that, or by default on laptop-width windows.
+function applySidebar() {
+  const saved = stored(SIDEBAR_KEY);
+  const compact = saved === "collapsed" || (saved !== "expanded" && LAPTOP.matches);
+  document.documentElement.classList.toggle("sidebar-compact", compact);
+  const toggle = $("sidebar-toggle");
+  if (!toggle) return;
+  const label = compact ? "Expand the sidebar" : "Collapse the sidebar";
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+  toggle.setAttribute("aria-expanded", String(!compact));
+}
+
+function initSidebar() {
+  const toggle = $("sidebar-toggle");
+  if (!toggle) return;
+  toggle.addEventListener("click", () => {
+    const compact = document.documentElement.classList.contains("sidebar-compact");
+    stored(SIDEBAR_KEY, compact ? "expanded" : "collapsed");
+    applySidebar();
+  });
+  LAPTOP.addEventListener("change", applySidebar);
+  applySidebar();
+}
+
 initThemeSwitch();
+initSidebar();
 showFlash();
+watchRunningImports();

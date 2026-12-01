@@ -107,6 +107,12 @@ class ImportListener:
 
     def on_progress(self, done: int, total: int) -> None: ...
 
+    def on_stage(self, stage: str) -> None:
+        """'read', 'connect', 'prepare' (map / create / truncate), then 'insert'."""
+
+    def on_rejected(self, count: int) -> None:
+        """Rows SQL Server has rejected so far."""
+
 
 def qualify_table_name(name: str, default_schema: str = "dbo") -> str:
     """'Contacts' -> 'dbo.Contacts'; 'crm.Contacts' is left as is."""
@@ -181,19 +187,24 @@ class ImportService:
 
         def row_error(index: int, message: str) -> None:
             rejected.append((index, message))
+            listener.on_rejected(len(rejected))
             if len(rejected) <= MAX_REPORTED_ROW_ERRORS:
                 # +2: spreadsheet rows count from 1 and the first row holds the headers.
                 log(f"Row {index + 2} rejected: {message}", "WARN")
 
+        listener.on_stage("read")
         status("Reading file…")
         df = self.load(request.file_path, request.sheet)
         total = len(df)
         listener.on_progress(0, total)
         log(f"Loaded {total:,} rows × {len(df.columns)} columns" + (f" from sheet '{request.sheet}'." if request.sheet else "."))
 
+        listener.on_stage("connect")
         status("Connecting to SQL Server…")
         with self._client_factory() as db:
             log("Connected to SQL Server.")
+            listener.on_stage("prepare")
+            status("Checking the table…")
             exists = db.table_exists(table)
 
             if exists:
@@ -229,6 +240,7 @@ class ImportService:
                 db.truncate_table(table, commit=False)
                 log(f"Table '{table}' will be truncated (replace mode) — committed together with the insert.", "WARN")
 
+            listener.on_stage("insert")
             status("Inserting rows…")
             failed = db.insert_data(table, df, progress_callback=progress, row_fallback=not replacing,
                                     error_callback=row_error)

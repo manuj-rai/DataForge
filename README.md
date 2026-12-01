@@ -22,7 +22,7 @@ DataForge is a small self-hosted web app for getting Excel and CSV files into SQ
 - **Background imports with live progress.** Rows are inserted in batches. In Append mode, rows SQL Server rejects are skipped, and the first few are shown with their row number and reason. An import where every row is rejected counts as failed, and the file is kept so you can fix the mapping and retry.
 - **History** of every import, filterable by result and searchable, with CSV export.
 - **Settings page:** edit the configuration in the browser, test the connection with unsaved values, and save. Most changes apply immediately. Maintenance tools view the server log, delete stored uploads and clear the history.
-- **Light, dark or match the device**, from the top bar. Each browser remembers its choice; `UI_THEME` sets the default.
+- **Light, dark or match the device**, from the sidebar. Each browser remembers its choice; `UI_THEME` sets the default.
 - **IIS-ready.** DataForge can run as an application under an existing site (`http://localhost/dataforge`) or as a site of its own.
 
 ## Quick start

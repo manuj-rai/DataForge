@@ -6,12 +6,15 @@
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}{% endblock %} · {{ app_name }}</title>
   <script>
-    // Apply the chosen theme before the first paint, so the page never flashes the wrong one.
+    // Before the first paint: the chosen theme, and whether the sidebar shows labels or only icons
+    // (icons by default on laptop-width windows, unless the person chose otherwise).
     (function () {
-      var root = document.documentElement, theme;
-      try { theme = localStorage.getItem("dataforge.theme"); } catch (e) {}
+      var root = document.documentElement, theme, sidebar;
+      try { theme = localStorage.getItem("dataforge.theme"); sidebar = localStorage.getItem("dataforge.sidebar"); } catch (e) {}
       if (theme !== "light" && theme !== "dark" && theme !== "system") theme = root.getAttribute("data-default-theme");
       if (theme === "light" || theme === "dark") root.setAttribute("data-theme", theme);
+      var narrow = window.innerWidth <= 1280;
+      if (sidebar === "collapsed" || (sidebar !== "expanded" && narrow)) root.classList.add("sidebar-compact");
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/dataforge.svg') }}">
@@ -27,47 +30,85 @@
     <symbol id="i-system" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 13.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
     <symbol id="i-light" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.5m0 10v1.5M1.5 8H3m10 0h1.5M3.4 3.4l1 1m7.2 7.2 1 1m0-9.2-1 1m-7.2 7.2-1 1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
     <symbol id="i-dark" viewBox="0 0 16 16"><path d="M13.2 9.6A5.5 5.5 0 0 1 6.4 2.8a5.5 5.5 0 1 0 6.8 6.8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-database" viewBox="0 0 16 16"><ellipse cx="8" cy="3.8" rx="5" ry="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 3.8v8.4c0 1.1 2.2 2 5 2s5-.9 5-2V3.8M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-map" viewBox="0 0 16 16"><path d="m8 2 6 3.2L8 8.4 2 5.2 8 2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m2 8 6 3.2L14 8M2 10.8 8 14l6-3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-review" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5.5 8.2 1.7 1.7 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-tick" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-cross" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10.3 10.3 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 2.5v11M10.5 6 8.5 8l2 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-tool" viewBox="0 0 16 16"><path d="M10.2 2.3a3.5 3.5 0 0 0-4.3 4.6L2.5 10.3a1.4 1.4 0 0 0 2 2l3.4-3.4a3.5 3.5 0 0 0 4.6-4.3l-2 2-1.9-.4-.4-1.9 2-2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5c0-.8.7-1.5 1.5-1.5h2.8l1.5 1.6h4.7c.8 0 1.5.7 1.5 1.5v5.4c0 .8-.7 1.5-1.5 1.5h-9c-.8 0-1.5-.7-1.5-1.5V4.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.4 8h11.2M8 2.2c1.6 1.6 2.4 3.5 2.4 5.8S9.6 12.2 8 13.8M8 2.2C6.4 3.8 5.6 5.7 5.6 8s.8 4.2 2.4 5.8" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-append" viewBox="0 0 16 16"><path d="M2.5 3.5h11m-11 3h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 9v5m-2.5-2.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-replace" viewBox="0 0 16 16"><path d="M3 6a5 5 0 0 1 9-2.2M13 2.5v2.8h-2.8M13 10a5 5 0 0 1-9 2.2M3 13.5v-2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
 
-  <header class="topbar">
-    <a class="brand" href="{{ url_for('pages.import_page') }}" aria-label="{{ app_name }} — home">
-      <img class="brand__logo" src="{{ url_for('static', filename='img/dataforge.svg') }}" alt="" width="28" height="28">
-      <span class="brand__name">Data<span class="brand__accent">Forge</span></span>
-    </a>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="{{ url_for('pages.import_page') }}" aria-label="{{ app_name }} — home">
+        <img class="brand__logo" src="{{ url_for('static', filename='img/dataforge.svg') }}" alt="" width="26" height="26">
+        <span class="brand__text">
+          <span class="brand__name">Data<span class="brand__accent">Forge</span></span>
+          <span class="brand__tag">{{ app_tagline }}</span>
+        </span>
+      </a>
 
-    <nav class="nav" aria-label="Main">
-      {% for key, label, endpoint in [('import', 'Import', 'pages.import_page'), ('history', 'History', 'pages.history_page'), ('settings', 'Settings', 'pages.settings_page')] %}
-        <a class="nav__link{% if active == key %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if active == key %} aria-current="page"{% endif %}>
-          <svg class="icon" aria-hidden="true"><use href="#i-{{ key }}"/></svg><span class="nav__label">{{ label }}</span>
-        </a>
-      {% endfor %}
-    </nav>
-
-    <div class="topbar__end">
-      {% if db_configured %}
-        <a class="target" href="{{ url_for('pages.settings_page') }}" title="Imports write to this database">
-          <span class="target__dot" aria-hidden="true"></span>
-          <span class="target__db mono">{{ db_target.database }}</span>
-          <span class="target__server mono">{{ db_target.server }}</span>
-        </a>
-      {% else %}
-        <a class="target target--off" href="{{ url_for('pages.settings_page') }}#group-database">
-          <span class="target__dot" aria-hidden="true"></span>Connect a database
-        </a>
-      {% endif %}
-
-      <div class="theme-switch" id="theme-switch" role="radiogroup" aria-label="Theme">
-        {% for value, label in [('system', 'Match the device'), ('light', 'Light'), ('dark', 'Dark')] %}
-          <button type="button" role="radio" aria-checked="false" data-theme-value="{{ value }}" title="{{ label }}" aria-label="{{ label }}">
-            <svg class="icon" aria-hidden="true"><use href="#i-{{ value }}"/></svg>
-          </button>
+      <nav class="sidenav" aria-label="Main">
+        {% for key, label, endpoint in [('import', 'Import', 'pages.import_page'), ('history', 'History', 'pages.history_page'), ('settings', 'Settings', 'pages.settings_page')] %}
+          <a class="sidenav__link{% if active == key %} is-active{% endif %}" href="{{ url_for(endpoint) }}" title="{{ label }}"{% if active == key %} aria-current="page"{% endif %}>
+            <svg class="icon" aria-hidden="true"><use href="#i-{{ key }}"/></svg>
+            <span class="sidenav__label">{{ label }}</span>
+            {% if key == 'history' %}<span class="sidenav__badge" id="running-badge" hidden></span>{% endif %}
+          </a>
         {% endfor %}
+      </nav>
+
+      <div class="sidebar__foot">
+        <p class="sidebar__caption" id="theme-label">Theme</p>
+        <div class="theme-switch" id="theme-switch" role="radiogroup" aria-labelledby="theme-label">
+          {% for value, label in [('system', 'Match the device'), ('light', 'Light'), ('dark', 'Dark')] %}
+            <button type="button" role="radio" aria-checked="false" data-theme-value="{{ value }}" title="{{ label }}" aria-label="{{ label }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-{{ value }}"/></svg>
+            </button>
+          {% endfor %}
+        </div>
+        <div class="sidebar__row">
+          <span class="sidebar__version">{{ app_name }} {{ version }}</span>
+          <button type="button" class="sidebar__toggle" id="sidebar-toggle" aria-label="Collapse the sidebar" title="Collapse the sidebar">
+            <svg class="icon" aria-hidden="true"><use href="#i-collapse"/></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="masthead">
+        <div class="masthead__text">{% block heading %}{% endblock %}</div>
+        <div class="masthead__tools">
+          {% block masthead_tools %}{% endblock %}
+          {% if db_configured %}
+            <a class="target" href="{{ url_for('pages.settings_page') }}" title="Imports write to this database">
+              <span class="target__dot" aria-hidden="true"></span>
+              <span class="target__text">
+                <span class="target__label">SQL Server</span>
+                <span class="target__db mono">{{ db_target.database }} <span class="target__server">on {{ db_target.server }}</span></span>
+              </span>
+            </a>
+          {% else %}
+            <a class="target target--off" href="{{ url_for('pages.settings_page') }}#database">
+              <span class="target__dot" aria-hidden="true"></span>
+              <span class="target__text"><span class="target__label">No database</span><span class="target__db">Connect one in Settings</span></span>
+            </a>
+          {% endif %}
+        </div>
+      </header>
+
+      <div id="main" class="main__content">
+        {% block content %}{% endblock %}
       </div>
     </div>
-  </header>
-
-  <div id="main">
-    {% block content %}{% endblock %}
   </div>
 
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>

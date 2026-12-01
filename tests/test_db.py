@@ -117,3 +117,23 @@ def test_new_table_names_need_both_parts():
             raise AssertionError(bad)
         except ValueError:
             pass
+
+
+def test_default_chunks_give_steady_progress():
+    client = client_with_fake_connection()
+    progress = []
+    client.insert_data("dbo.T", pd.DataFrame({"v": [f"r{i}" for i in range(100_000)]}),
+                       progress_callback=lambda d, t: progress.append(d))
+    assert len(progress) == 40 and progress[-1] == 100_000          # 2,500-row batches
+
+    progress.clear()
+    client.insert_data("dbo.T", pd.DataFrame({"v": ["x"] * 1200}), progress_callback=lambda d, t: progress.append(d))
+    assert progress == [500, 1000, 1200]                              # never smaller than 500 rows
+
+
+def test_row_by_row_retry_reports_progress_inside_the_batch():
+    client = client_with_fake_connection()
+    progress = []
+    values = ["bad"] + [f"r{i}" for i in range(349)]
+    client.insert_data("dbo.T", pd.DataFrame({"v": values}), progress_callback=lambda d, t: progress.append(d), chunk_rows=350)
+    assert progress == [100, 200, 300, 350]

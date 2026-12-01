@@ -241,3 +241,51 @@ def test_history_csv_export_neutralises_formulas(client):
     res = client.get("/api/history.csv")
     assert res.mimetype == "text/csv"
     assert "'=HYPERLINK" in res.get_data(as_text=True)
+
+
+# ── Progress reporting ────────────────────────────────
+
+def test_job_reports_stages_timing_and_running_list(make_client, tables, contacts_csv):
+    import threading
+
+    gate = threading.Event()
+    original = FakeSqlClient.insert_data
+
+    def slow_insert(self, name, df, progress_callback=None, row_fallback=True, error_callback=None):
+        progress_callback(1, len(df))
+        gate.wait(5)
+        return original(self, name, df, progress_callback, row_fallback, error_callback)
+
+    FakeSqlClient.insert_data = slow_insert
+    try:
+        client = make_client()
+        up = upload(client, contacts_csv).get_json()
+        job_id = client.post("/api/imports", json={"upload_id": up["upload_id"], "table_name": "Progress"},
+                             headers=HEADERS).get_json()["job_id"]
+        for _ in range(200):
+            job = client.get(f"/api/imports/{job_id}").get_json()
+            if job["stage"] == "insert" and job["rows_done"]:
+                break
+            time.sleep(0.02)
+        assert job["stage"] == "insert" and not job["finished"]
+        assert job["insert_elapsed_s"] is not None and job["elapsed_s"] >= 0
+        assert (job["file_name"], job["mode"]) == ("contacts.csv", "append")
+
+        listed = client.get("/api/imports").get_json()["jobs"]
+        assert [j["id"] for j in listed] == [job_id] and listed[0]["logs"] == []
+    finally:
+        gate.set()
+        FakeSqlClient.insert_data = original
+
+    job = wait_for(client, job_id)
+    assert job["state"] == "succeeded" and job["stage"] == "done"
+    assert client.get("/api/imports").get_json()["jobs"] == []
+
+
+def test_rejected_rows_are_counted_while_importing(make_client, contacts_csv):
+    client = make_client(reject=lambda row: "too long" if row.get("Email") == "ravi@example.com" else None)
+    up = upload(client, contacts_csv).get_json()
+    res = client.post("/api/imports", json={"upload_id": up["upload_id"], "table_name": "Contacts",
+                                            "mapping": {"email": "Email"}}, headers=HEADERS)
+    job = wait_for(client, res.get_json()["job_id"])
+    assert job["state"] == "partial" and job["rows_failed"] == 1 and job["rows_imported"] == 2

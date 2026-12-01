@@ -31,6 +31,7 @@ class ImportJob:
     mode: str
     upload_id: str = ""
     state: str = "running"  # running | succeeded | partial | failed
+    stage: str = "queued"   # queued | read | connect | prepare | insert | done (on failure: the stage reached)
     message: str = "Starting…"
     status_kind: str = StatusKind.WORKING.value
     rows_done: int = 0
@@ -41,6 +42,7 @@ class ImportJob:
     error: str | None = None
     logs: list[dict] = field(default_factory=list)
     started_at: float = field(default_factory=time.time)
+    insert_started_at: float | None = None
     finished_at: float | None = None
 
     @property
@@ -51,13 +53,20 @@ class ImportJob:
     def add_log(self, message: str, level: str = "INFO") -> None:
         self.logs.append({"time": time.strftime("%H:%M:%S"), "level": level, "message": message})
 
-    def to_dict(self, since: int = 0) -> dict:
-        logs = self.logs[since:]
+    def to_dict(self, since: int = 0, include_logs: bool = True) -> dict:
+        logs = self.logs[since:] if include_logs else []
+        now = self.finished_at or time.time()
         return {
             "id": self.id,
             "table_name": self.table_name,
+            "file_name": self.file_name,
+            "mode": self.mode,
             "state": self.state,
+            "stage": self.stage,
             "finished": self.finished,
+            "elapsed_s": round(now - self.started_at, 1),
+            # Seconds spent inserting so far: the browser derives rows/second and time left from it.
+            "insert_elapsed_s": round(now - self.insert_started_at, 2) if self.insert_started_at else None,
             "message": self.message,
             "status_kind": self.status_kind,
             "rows_done": self.rows_done,
@@ -103,6 +112,14 @@ class JobListener(ImportListener):
         self.job.rows_done = done
         self.job.rows_total = total
 
+    def on_stage(self, stage: str) -> None:
+        if stage == "insert" and self.job.insert_started_at is None:
+            self.job.insert_started_at = time.time()
+        self.job.stage = stage
+
+    def on_rejected(self, count: int) -> None:
+        self.job.rows_failed = count
+
 
 class JobRegistry:
     def __init__(self, on_finished: Callable[[dict], None] | None = None):
@@ -113,6 +130,11 @@ class JobRegistry:
     def get(self, job_id: str) -> ImportJob | None:
         with self._lock:
             return self._jobs.get(job_id)
+
+    def running(self) -> list[ImportJob]:
+        """Imports still in progress, oldest first."""
+        with self._lock:
+            return sorted((j for j in self._jobs.values() if not j.finished), key=lambda j: j.started_at)
 
     def running_upload_ids(self) -> set[str]:
         with self._lock:
@@ -146,6 +168,7 @@ class JobRegistry:
                 job.error = f"SQL Server rejected all {result.rows_failed:,} rows — see the activity log for why."
             else:
                 job.state = "partial" if result.rows_failed else "succeeded"
+                job.stage = "done"
         except Exception as e:
             logger.exception("Import job %s failed", job.id)
             job.state = "failed"

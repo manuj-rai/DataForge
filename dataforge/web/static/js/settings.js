@@ -1,11 +1,14 @@
-// Settings page: edit .env-backed settings (save bar, validation), connection test, maintenance tools.
-import { $, ApiError, api, confirmAction, flashAfterReload, fmt, formatBytes, make, toast } from "./common.js";
+// Settings page: one section at a time, edits saved to .env (save bar, validation), connection test,
+// maintenance tools.
+import { $, ApiError, api, confirmAction, flashAfterReload, fmt, formatBytes, make, setBusy, stored, toast } from "./common.js";
 
 const page = $("settings-page");
 const editable = page.dataset.editable === "true";
 const form = $("settings-form");
 const rows = [...form.querySelectorAll(".setting")];
 const byKey = new Map(rows.map((r) => [r.dataset.key, r]));
+const panes = [...form.querySelectorAll(".spane")];
+const navItems = [...document.querySelectorAll(".snav__item")];
 const groupOf = (row) => row.closest("[data-group]")?.dataset.group;
 const inputOf = (row) => row.querySelector("input, select");
 const secretsToClear = new Set();
@@ -13,13 +16,50 @@ const secretsToClear = new Set();
 const el = {
   savebar: $("savebar"), saveCount: $("savebar-count"), saveNote: $("savebar-note"), save: $("save"), discard: $("discard"),
   connTest: $("conn-test"), connStatus: $("conn-status"), connDot: $("conn-dot"), connInfo: $("conn-info"),
+  showKeys: $("show-keys"),
 };
+
+// ── Sections ───────────────────────────────────────────
+
+let maintenanceLoaded = false;
+
+function showSection(id, { remember = true, focus = false } = {}) {
+  const pane = panes.find((p) => p.id === id) || panes[0];
+  panes.forEach((p) => { p.hidden = p !== pane; });
+  navItems.forEach((a) => {
+    const on = a.dataset.section === pane.id;
+    a.classList.toggle("is-current", on);
+    if (on) a.setAttribute("aria-current", "true");
+    else a.removeAttribute("aria-current");
+  });
+  if (remember) history.replaceState(null, "", `#${pane.id}`);
+  if (pane.id === "maintenance" && !maintenanceLoaded) {
+    maintenanceLoaded = true;
+    loadMaintenance();
+    loadLog();
+  }
+  const top = document.querySelector(".settings").getBoundingClientRect().top + window.scrollY - 12;
+  if (window.scrollY > top) window.scrollTo({ top });
+  if (focus) pane.querySelector(".spane__title")?.focus({ preventScroll: true });
+}
+
+function sectionFromHash() {
+  const id = (location.hash || "").replace(/^#(group-)?/, "");
+  return { connection: "database" }[id] || id;
+}
 
 // ── Values and changes ─────────────────────────────────
 
 function readValue(row) {
-  const input = inputOf(row);
-  return row.dataset.kind === "toggle" ? (input.checked ? "true" : "false") : input.value;
+  if (row.dataset.kind === "toggle") return inputOf(row).checked ? "true" : "false";
+  if (row.dataset.kind === "choice") return row.querySelector("input:checked")?.value ?? "";
+  return inputOf(row).value;
+}
+
+function writeValue(row, value) {
+  if (row.dataset.kind === "toggle") inputOf(row).checked = value === "true";
+  else if (row.dataset.kind === "choice") row.querySelectorAll("input").forEach((r) => { r.checked = r.value === value; });
+  else inputOf(row).value = value;
 }
 
 const initial = new Map(rows.map((r) => [r.dataset.key, readValue(r)]));
@@ -42,9 +82,7 @@ function changes(keys = null) {
 
 function decorate() {
   for (const row of rows) {
-    const input = inputOf(row);
-    if (row.dataset.kind === "range") row.querySelector("output").textContent = `${Math.round(Number(input.value) * 100)}%`;
-    if (row.dataset.kind === "toggle") row.querySelector(".switch__text").textContent = input.checked ? "On" : "Off";
+    if (row.dataset.kind === "range") row.querySelector("output").textContent = `${Math.round(Number(inputOf(row).value) * 100)}%`;
     if (row.dataset.showIfKey) {
       const control = byKey.get(row.dataset.showIfKey);
       row.hidden = !!control && readValue(control) !== row.dataset.showIfValue;
@@ -57,8 +95,8 @@ function refresh() {
   const changed = Object.keys(changes());
   const dirty = new Set(changed);
   for (const row of rows) row.classList.toggle("is-dirty", dirty.has(row.dataset.key));
-  document.querySelectorAll(".toc__link[data-group]").forEach((link) => {
-    link.classList.toggle("is-dirty", rows.some((r) => dirty.has(r.dataset.key) && groupOf(r) === link.dataset.group));
+  navItems.forEach((a) => {
+    a.classList.toggle("is-dirty", rows.some((r) => dirty.has(r.dataset.key) && groupOf(r) === a.dataset.group));
   });
   el.savebar.hidden = !changed.length;
   el.saveCount.textContent = `${changed.length} unsaved ${changed.length === 1 ? "change" : "changes"}`;
@@ -80,6 +118,8 @@ function showError(err) {
   const field = err instanceof ApiError ? err.data.field : "";
   const row = field && byKey.get(field);
   if (row) {
+    showSection(groupOf(row));
+    row.closest("details")?.setAttribute("open", "");
     row.hidden = false;
     row.classList.add("is-invalid");
     const p = row.querySelector(".setting__error");
@@ -100,8 +140,8 @@ async function save(e) {
   const values = changes();
   if (!editable || !Object.keys(values).length) return;
   clearErrors();
-  el.save.disabled = true;
-  el.save.textContent = "Saving…";
+  setBusy(el.save, true, "Saving…");
+  el.discard.disabled = true;
   try {
     const res = await api("PUT", "/api/settings", { values });
     const restart = res.restart_required || [];
@@ -113,16 +153,14 @@ async function save(e) {
     location.reload();
   } catch (err) {
     showError(err);
-    el.save.disabled = false;
-    el.save.textContent = "Save changes";
+    setBusy(el.save, false);
+    el.discard.disabled = false;
   }
 }
 
 function discard() {
   for (const row of rows) {
-    const input = inputOf(row);
-    if (row.dataset.kind === "toggle") input.checked = initial.get(row.dataset.key) === "true";
-    else input.value = initial.get(row.dataset.key);
+    writeValue(row, initial.get(row.dataset.key));
     if (row.dataset.kind === "secret") setSecretCleared(row, false);
   }
   secretsToClear.clear();
@@ -146,8 +184,7 @@ const databaseKeys = new Set(rows.filter((r) => groupOf(r) === "database").map((
 async function testConnection() {
   const values = changes(databaseKeys);
   const unsaved = Object.keys(values).length > 0;
-  el.connTest.disabled = true;
-  el.connTest.textContent = "Testing…";
+  setBusy(el.connTest, true, "Testing…");
   el.connDot.className = "conn__dot is-pending";
   el.connStatus.textContent = unsaved ? "Connecting with the values in the form…" : "Connecting…";
   el.connInfo.hidden = true;
@@ -176,8 +213,7 @@ async function testConnection() {
     el.connStatus.textContent = err.message;
     if (err instanceof ApiError && err.data.field) showError(err);
   } finally {
-    el.connTest.disabled = false;
-    el.connTest.textContent = "Test connection";
+    setBusy(el.connTest, false);
   }
 }
 
@@ -204,6 +240,8 @@ async function loadMaintenance() {
 async function loadLog() {
   const view = $("logview");
   const level = $("log-level").value;
+  view.classList.add("is-loading");
+  setBusy($("log-refresh"), true);
   try {
     const res = await api("GET", `/api/maintenance/logs?lines=400${level ? `&level=${level}` : ""}`);
     view.replaceChildren(...res.lines.map((line) => {
@@ -213,6 +251,9 @@ async function loadLog() {
     view.scrollTop = view.scrollHeight;
   } catch (err) {
     view.replaceChildren(make("span", "is-error", err.message));
+  } finally {
+    view.classList.remove("is-loading");
+    setBusy($("log-refresh"), false);
   }
 }
 
@@ -223,12 +264,15 @@ async function purgeUploads() {
     confirm: "Delete uploads",
   });
   if (!ok) return;
+  setBusy($("mt-purge"), true, "Deleting…");
   try {
     const { removed } = await api("DELETE", "/api/maintenance/uploads");
     toast(`Deleted ${fmt(removed)} stored ${removed === 1 ? "upload" : "uploads"}.`);
-    loadMaintenance();
   } catch (err) {
     toast(err.message, "error");
+  } finally {
+    setBusy($("mt-purge"), false);
+    loadMaintenance();
   }
 }
 
@@ -239,12 +283,15 @@ async function clearHistory() {
     confirm: "Clear history",
   });
   if (!ok) return;
+  setBusy($("mt-clear"), true, "Clearing…");
   try {
     const { removed } = await api("DELETE", "/api/maintenance/history");
     toast(`Cleared ${fmt(removed)} history ${removed === 1 ? "entry" : "entries"}.`);
-    loadMaintenance();
   } catch (err) {
     toast(err.message, "error");
+  } finally {
+    setBusy($("mt-clear"), false);
+    loadMaintenance();
   }
 }
 
@@ -261,7 +308,7 @@ form.addEventListener("input", (e) => {
 form.addEventListener("change", refresh);
 form.addEventListener("submit", save);
 el.discard.addEventListener("click", discard);
-el.connTest.addEventListener("click", testConnection);
+el.connTest?.addEventListener("click", testConnection);
 form.querySelectorAll("[data-clear-secret]").forEach((button) => {
   button.addEventListener("click", () => {
     const row = button.closest(".setting");
@@ -273,8 +320,21 @@ form.querySelectorAll("[data-clear-secret]").forEach((button) => {
     refresh();
   });
 });
+navItems.forEach((a) => a.addEventListener("click", (e) => {
+  e.preventDefault();
+  showSection(a.dataset.section, { focus: true });
+}));
+window.addEventListener("hashchange", () => showSection(sectionFromHash(), { remember: false }));
 window.addEventListener("beforeunload", (e) => {
   if (!leaving && Object.keys(changes()).length) e.preventDefault();
+});
+
+// "Show .env names": the variable behind each setting, for people who also edit the file.
+el.showKeys.checked = stored("dataforge.showKeys") === "true";
+document.documentElement.classList.toggle("show-keys", el.showKeys.checked);
+el.showKeys.addEventListener("change", () => {
+  document.documentElement.classList.toggle("show-keys", el.showKeys.checked);
+  stored("dataforge.showKeys", el.showKeys.checked ? "true" : null);
 });
 
 if ($("maintenance")) {
@@ -282,8 +342,7 @@ if ($("maintenance")) {
   $("mt-clear").addEventListener("click", clearHistory);
   $("log-refresh").addEventListener("click", loadLog);
   $("log-level").addEventListener("change", loadLog);
-  loadMaintenance();
-  loadLog();
 }
 
+showSection(sectionFromHash(), { remember: false });
 refresh();

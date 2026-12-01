@@ -1,110 +1,35 @@
 {% extends "base.html" %}
 {% block title %}Import{% endblock %}
 
+{% block heading %}
+<h1 class="masthead__title">Import into <span class="masthead__accent">SQL Server</span></h1>
+<p class="masthead__sub">Upload an Excel or CSV file, match its columns to a table, and insert the rows.</p>
+{% endblock %}
+
 {% block content %}
+<nav class="stepper" aria-label="Import steps">
+  <ol id="stepper">
+    {% for key, icon, title, sub in [('upload', 'import', 'Upload', 'Choose a file'), ('map', 'map', 'Map columns', 'Match them to a table'), ('check', 'review', 'Check', 'Review the preview'), ('import', 'database', 'Import', 'Write to SQL Server')] %}
+    <li class="stepper__step" data-step="{{ key }}">
+      <button type="button" class="stepper__button" data-step-target="{{ key }}">
+        <span class="stepper__icon" aria-hidden="true"><svg class="icon"><use href="#i-{{ icon }}"/></svg></span>
+        <span class="stepper__text">
+          <span class="stepper__title">{{ loop.index }}. {{ title }}</span>
+          <span class="stepper__sub" data-step-sub>{{ sub }}</span>
+        </span>
+      </button>
+    </li>
+    {% endfor %}
+  </ol>
+</nav>
+
 <main class="workbench" id="workbench"
       data-db-configured="{{ 'true' if db_configured else 'false' }}"
       data-max-mb="{{ max_upload_mb }}"
+      data-schema="{{ defaults.schema }}"
       data-type-choices='{{ type_choices|tojson }}'>
 
-  <!-- ── Left rail: the three decisions, then the commit ── -->
-  <aside class="rail" aria-label="Import settings">
-    <section class="step" id="step-file">
-      <header class="step__head">
-        <span class="step__no">1</span>
-        <h2 class="step__title">Choose a file</h2>
-      </header>
-      <p class="step__lead">Excel or CSV, with column names in the first row.</p>
-      <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden" tabindex="-1">
-
-      <div class="step__empty" id="file-empty">
-        <p class="step__hint">Drop it anywhere on the page.</p>
-        <button type="button" class="btn btn--secondary btn--sm" id="file-browse">Browse files…</button>
-      </div>
-
-      <div class="file-card" id="file-card" hidden>
-        <div class="file-card__icon" aria-hidden="true" id="file-ext">XLSX</div>
-        <div class="file-card__body">
-          <p class="file-card__name" id="file-name"></p>
-          <p class="file-card__meta num" id="file-meta"></p>
-        </div>
-        <button type="button" class="btn btn--quiet btn--icon" id="file-change" aria-label="Choose another file" title="Choose another file">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-      <div class="field sheet-field" id="sheet-field" hidden>
-        <label class="field__label" for="sheet-select">Sheet</label>
-        <select id="sheet-select" class="input input--select input--sm"></select>
-      </div>
-    </section>
-
-    <section class="step" id="step-table">
-      <header class="step__head">
-        <span class="step__no">2</span>
-        <h2 class="step__title">Pick the table</h2>
-      </header>
-      <p class="step__lead">An existing table, or a new name to create one.</p>
-      <div class="field">
-        <div class="field__row">
-          <input type="text" id="table-input" class="input mono" list="table-list" autocomplete="off" spellcheck="false"
-                 aria-label="Table name" placeholder="{{ defaults.schema }}.Contacts" {% if not db_configured %}disabled{% endif %}>
-          <button type="button" class="btn btn--secondary" id="table-check" disabled>Check</button>
-        </div>
-        <datalist id="table-list"></datalist>
-        <p class="field__note" id="table-note">{% if db_configured %}Loading tables…{% else %}Connect a database in Settings to choose a table.{% endif %}</p>
-      </div>
-    </section>
-
-    <section class="step" id="step-mode">
-      <header class="step__head">
-        <span class="step__no">3</span>
-        <h2 class="step__title">Add or replace?</h2>
-      </header>
-      <p class="step__lead">What happens to rows already in the table.</p>
-      <div class="segmented" role="radiogroup" aria-label="Import mode">
-        <label class="segmented__opt">
-          <input type="radio" name="mode" value="append" {% if defaults.mode == 'append' %}checked{% endif %}>
-          <span>Append<small>keep existing rows</small></span>
-        </label>
-        <label class="segmented__opt segmented__opt--danger">
-          <input type="radio" name="mode" value="replace" {% if defaults.mode == 'replace' %}checked{% endif %}>
-          <span>Replace<small>empty the table first</small></span>
-        </label>
-      </div>
-      <p class="field__note" id="mode-note"></p>
-    </section>
-
-    <section class="commit" aria-live="polite">
-      <dl class="summary" id="summary" hidden>
-        <div><dt>Rows</dt><dd class="num" id="sum-rows">—</dd></div>
-        <div><dt>Columns</dt><dd class="num" id="sum-cols">—</dd></div>
-        <div class="summary__wide"><dt>Into</dt><dd class="mono" id="sum-table">—</dd></div>
-      </dl>
-      <ul class="plan" id="plan" hidden aria-label="What will happen"></ul>
-
-      <button type="button" class="btn btn--primary btn--block" id="import-btn" disabled>Import</button>
-      <p class="commit__reason" id="import-reason">Choose a file to begin.</p>
-
-      <div class="progress" id="progress" hidden>
-        <div class="progress__track"><div class="progress__fill" id="progress-fill"></div></div>
-        <div class="progress__meta">
-          <span id="progress-status">Starting…</span>
-          <span class="num" id="progress-count"></span>
-        </div>
-      </div>
-
-      <div class="result" id="result" hidden>
-        <p class="result__title" id="result-title"></p>
-        <p class="result__body" id="result-body"></p>
-        <div class="result__actions" id="result-actions">
-          <button type="button" class="btn btn--secondary btn--sm" id="start-over">New import</button>
-          <a class="btn btn--quiet btn--sm" href="{{ url_for('pages.history_page') }}">View history</a>
-        </div>
-      </div>
-    </section>
-  </aside>
-
-  <!-- ── Work area ── -->
+  <!-- ── Work area: the file, its mapping and preview ── -->
   <div class="work">
     {% if not db_configured %}
     <div class="banner banner--warn" role="status">
@@ -112,22 +37,48 @@
         <p class="banner__title">No database connected yet</p>
         <p class="banner__body">Add the SQL Server connection on the Settings page — you can test it there before saving. Until then you can still preview files.</p>
       </div>
-      <a class="btn btn--secondary btn--sm" href="{{ url_for('pages.settings_page') }}#group-database">Open Settings</a>
+      <a class="btn btn--secondary btn--sm" href="{{ url_for('pages.settings_page') }}#database">Open Settings</a>
     </div>
     {% endif %}
+
+    <!-- An import that kept running on the server while this page reloaded -->
+    <section class="panel jobbar" id="jobbar" hidden aria-labelledby="jobbar-title">
+      <div class="jobbar__head">
+        <div>
+          <h2 class="panel__title" id="jobbar-title">Import in progress</h2>
+          <p class="panel__sub" id="jobbar-sub"></p>
+        </div>
+        <div class="panel__tools">
+          <a class="btn btn--quiet btn--sm" href="{{ url_for('pages.history_page') }}">History</a>
+          <button type="button" class="btn btn--quiet btn--sm" id="jobbar-close" hidden>Dismiss</button>
+        </div>
+      </div>
+      <div class="progress" id="jobbar-progress">
+        <ol class="stages stages--row" aria-label="Import steps"></ol>
+        <div class="progress__track" role="progressbar" aria-label="Rows inserted" aria-valuemin="0" aria-valuemax="100"><div class="progress__fill"></div></div>
+        <div class="progress__meta"><span data-status>Checking…</span><span class="num" data-count></span></div>
+        <div class="progress__meta progress__meta--sub"><span class="num" data-rate></span><span class="num" data-elapsed></span></div>
+        <p class="progress__rejected num" data-rejected hidden></p>
+      </div>
+    </section>
 
     <!-- First-run focal point -->
     <label class="hero" id="hero" for="file-input">
       <span class="hero__icon" aria-hidden="true">
-        <svg viewBox="0 0 48 48"><path d="M14 6h14l10 10v24a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M28 6v10h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M24 36V22m-6 6 6-6 6 6" fill="none" stroke="var(--ember)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg viewBox="0 0 48 48"><path d="M14 6h14l10 10v24a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M28 6v10h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M17 25h14M17 31h14M17 37h8M24 22v15" fill="none" stroke="var(--ember)" stroke-width="2.2" stroke-linecap="round"/></svg>
       </span>
-      <span class="hero__title" id="hero-title">Drop a spreadsheet to start</span>
-      <span class="hero__hint">or <u>browse your files</u> · .xlsx, .xls or .csv · up to {{ max_upload_mb }} MB</span>
-      <ol class="hero__steps">
-        <li><b>Preview</b><span>See the cleaned data before anything is written.</span></li>
-        <li><b>Match columns</b><span>DataForge suggests where each column goes.</span></li>
-        <li><b>Import</b><span>Append or replace — every run is recorded.</span></li>
-      </ol>
+      <span class="hero__title" id="hero-title">Drop your Excel or CSV file here</span>
+      <span class="hero__hint">or <span class="hero__browse">Browse files</span></span>
+      <span class="hero__meta">.xlsx, .xls or .csv · up to {{ max_upload_mb }} MB · column names in the first row</span>
+      <span class="hero__progress" id="hero-progress" hidden>
+        <span class="progress" id="upload-progress">
+          <span class="progress__track" role="progressbar" aria-label="Upload" aria-valuemin="0" aria-valuemax="100"><span class="progress__fill" id="upload-fill"></span></span>
+        </span>
+        <span class="hero__progress-foot">
+          <span class="progress__meta"><span id="upload-status">Uploading…</span></span>
+          <button type="button" class="btn btn--quiet btn--sm" id="upload-cancel">Cancel</button>
+        </span>
+      </span>
     </label>
 
     <section class="panel" id="mapping-panel" hidden>
@@ -140,6 +91,10 @@
       </header>
       <div class="toolbar" id="mapping-toolbar">
         <div class="filters" role="group" aria-label="Show columns" id="mapping-filters"></div>
+        <label class="map-search" id="map-search-wrap" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input type="search" class="input input--sm" id="map-search" placeholder="Find a column…" aria-label="Find a column" autocomplete="off">
+        </label>
         <div class="legend" id="mapping-legend">
           <span class="legend__item" title="Same name as the table column"><i class="swatch swatch--exact"></i>Exact</span>
           <span class="legend__item" title="A similar name — check it"><i class="swatch swatch--fuzzy"></i>Suggested</span>
@@ -170,7 +125,23 @@
       </div>
     </section>
 
-    <details class="panel panel--log" id="log-panel">
+    <section class="panel recent" id="recent" hidden aria-labelledby="recent-title">
+      <header class="panel__head">
+        <div>
+          <h2 class="panel__title" id="recent-title">Recent imports</h2>
+          <p class="panel__sub">The last few runs on this server.</p>
+        </div>
+        <a class="btn btn--quiet btn--sm" href="{{ url_for('pages.history_page') }}">View all <span aria-hidden="true">→</span></a>
+      </header>
+      <div class="grid-wrap grid-wrap--flat">
+        <table class="grid grid--recent">
+          <thead><tr><th>File</th><th>Table</th><th>Mode</th><th class="is-num">Rows</th><th>Result</th><th>When</th></tr></thead>
+          <tbody id="recent-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <details class="panel panel--log" id="log-panel" hidden>
       <summary class="panel__head panel__head--summary">
         <h2 class="panel__title">Activity</h2>
         <span class="panel__sub num" id="log-count">No entries</span>
@@ -178,6 +149,115 @@
       <ol class="log mono" id="log"></ol>
     </details>
   </div>
+
+  <!-- ── Import options (right) ── -->
+  <aside class="rail" aria-labelledby="rail-title">
+    <header class="rail__head">
+      <h2 class="rail__title" id="rail-title">Import options</h2>
+    </header>
+
+    <section class="step" id="step-file" aria-labelledby="step-file-title">
+      <h3 class="step__title" id="step-file-title">Source file</h3>
+      <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden" tabindex="-1">
+
+      <div class="step__empty" id="file-empty">
+        <p class="step__hint">No file yet — drop one anywhere on the page.</p>
+        <button type="button" class="btn btn--secondary btn--sm" id="file-browse">Browse…</button>
+      </div>
+
+      <div class="file-card" id="file-card" hidden>
+        <div class="file-card__icon" aria-hidden="true" id="file-ext">XLSX</div>
+        <div class="file-card__body">
+          <p class="file-card__name" id="file-name"></p>
+          <p class="file-card__meta num" id="file-meta"></p>
+        </div>
+        <button type="button" class="btn btn--quiet btn--icon" id="file-change" aria-label="Choose another file" title="Choose another file">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="field sheet-field" id="sheet-field" hidden>
+        <label class="field__label" for="sheet-select">Sheet</label>
+        <select id="sheet-select" class="input input--select input--sm"></select>
+      </div>
+    </section>
+
+    <section class="step" id="step-table" aria-labelledby="step-table-title">
+      <h3 class="step__title" id="step-table-title"><label for="table-input">Destination table</label></h3>
+      <div class="field">
+        <div class="field__row">
+          <div class="picker" id="table-picker">
+            <svg class="picker__icon" aria-hidden="true"><use href="#i-database"/></svg>
+            <input type="text" id="table-input" class="input picker__input mono" role="combobox" aria-autocomplete="list"
+                   aria-expanded="false" aria-controls="table-listbox" autocomplete="off" spellcheck="false"
+                   placeholder="Search or pick a table…" {% if not db_configured %}disabled{% endif %}>
+            <span class="picker__state" aria-hidden="true"></span>
+            <div class="picker__popup" id="table-popup" hidden>
+              <div class="picker__list" id="table-listbox" role="listbox" aria-label="Tables"></div>
+              <div class="picker__foot">
+                <span id="table-count"></span>
+                <span class="picker__keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> pick</span>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn btn--secondary btn--square" id="table-new" title="Create a new table" aria-label="Create a new table" {% if not db_configured %}disabled{% endif %}>
+            <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
+          </button>
+        </div>
+        <p class="field__note" id="table-note">{% if db_configured %}Loading tables…{% else %}Connect a database in Settings to choose a table.{% endif %}</p>
+      </div>
+    </section>
+
+    <section class="step" id="step-mode" aria-labelledby="step-mode-title">
+      <h3 class="step__title" id="step-mode-title">Insert mode</h3>
+      <div class="choices" role="radiogroup" aria-labelledby="step-mode-title">
+        <label class="choice">
+          <input type="radio" name="mode" value="append" {% if defaults.mode == 'append' %}checked{% endif %}>
+          <span class="choice__icon" aria-hidden="true"><svg class="icon"><use href="#i-append"/></svg></span>
+          <span class="choice__mark" aria-hidden="true"></span>
+          <span class="choice__title">Append</span>
+          <span class="choice__desc">Add rows after the existing ones</span>
+        </label>
+        <label class="choice choice--danger">
+          <input type="radio" name="mode" value="replace" {% if defaults.mode == 'replace' %}checked{% endif %}>
+          <span class="choice__icon" aria-hidden="true"><svg class="icon"><use href="#i-replace"/></svg></span>
+          <span class="choice__mark" aria-hidden="true"></span>
+          <span class="choice__title">Replace</span>
+          <span class="choice__desc">Empty the table, then add these rows</span>
+        </label>
+      </div>
+      <p class="field__note" id="mode-note"></p>
+    </section>
+
+    <section class="commit">
+      <p class="visually-hidden" id="announcer" aria-live="polite"></p>
+      <dl class="summary" id="summary" hidden>
+        <div><dt>Rows</dt><dd class="num" id="sum-rows">—</dd></div>
+        <div><dt>Columns</dt><dd class="num" id="sum-cols">—</dd></div>
+        <div class="summary__wide"><dt>Into</dt><dd class="mono" id="sum-table">—</dd></div>
+      </dl>
+      <ul class="plan" id="plan" hidden aria-label="What will happen"></ul>
+
+      <button type="button" class="btn btn--primary btn--block" id="import-btn" disabled>Import</button>
+      <p class="commit__reason" id="import-reason">Choose a file to begin.</p>
+
+      <div class="progress" id="progress" hidden>
+        <ol class="stages" aria-label="Import steps"></ol>
+        <div class="progress__track" role="progressbar" aria-label="Rows inserted" aria-valuemin="0" aria-valuemax="100"><div class="progress__fill"></div></div>
+        <div class="progress__meta"><span data-status>Starting…</span><span class="num" data-count></span></div>
+        <div class="progress__meta progress__meta--sub"><span class="num" data-rate></span><span class="num" data-elapsed></span></div>
+        <p class="progress__rejected num" data-rejected hidden></p>
+      </div>
+
+      <div class="result" id="result" hidden>
+        <p class="result__title" id="result-title"></p>
+        <p class="result__body" id="result-body"></p>
+        <div class="result__actions" id="result-actions">
+          <button type="button" class="btn btn--secondary btn--sm" id="start-over">New import</button>
+          <a class="btn btn--quiet btn--sm" href="{{ url_for('pages.history_page') }}">View history</a>
+        </div>
+      </div>
+    </section>
+  </aside>
 </main>
 
 <div class="dropveil" id="dropveil" aria-hidden="true"><span>Drop to load the file</span></div>

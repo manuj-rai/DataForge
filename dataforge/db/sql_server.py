@@ -16,7 +16,9 @@ logger = logging.getLogger(__name__)
 ProgressCallback = Callable[[int, int], None]
 RowErrorCallback = Callable[[int, str], None]  # (0-based data row, message)
 
-INSERT_CHUNK_ROWS = 5000
+INSERT_CHUNK_ROWS = 5000      # largest batch per round trip
+PROGRESS_STEPS = 40           # aim for about this many progress updates per import
+ROW_RETRY_PROGRESS_EVERY = 100
 
 _NEW_TABLE_NAME = re.compile(r"^(?:[A-Za-z0-9_]+\.)?[A-Za-z0-9_]+$")
 _SIZED_TYPES = {"varchar", "nvarchar", "char", "nchar", "binary", "varbinary"}
@@ -214,9 +216,10 @@ class SqlServerClient:
         progress_callback: ProgressCallback | None = None,
         row_fallback: bool = True,
         error_callback: RowErrorCallback | None = None,
-        chunk_rows: int = INSERT_CHUNK_ROWS,
+        chunk_rows: int | None = None,
     ) -> int:
-        """Insert rows in chunks of ``chunk_rows``. Returns the number of rows that failed.
+        """Insert rows in chunks of ``chunk_rows`` (default: sized for ~40 progress updates, 500–5,000 rows).
+        Returns the number of rows that failed.
 
         With ``row_fallback`` (append) each chunk commits on its own; a chunk that fails is retried row
         by row and rows SQL Server rejects are skipped. Without it (replace) everything — including an
@@ -229,6 +232,8 @@ class SqlServerClient:
         rows = [[to_db_value(v) for v in row] for row in df.itertuples(index=False, name=None)]
         total = len(rows)
         failed = 0
+        chunk_rows = chunk_rows or max(500, min(INSERT_CHUNK_ROWS, -(-total // PROGRESS_STEPS)))
+        report = (lambda done: progress_callback(done, total)) if progress_callback else None
 
         for start in range(0, total, chunk_rows):
             chunk = rows[start:start + chunk_rows]
@@ -244,7 +249,7 @@ class SqlServerClient:
                     raise
                 logger.warning("Batch of rows %d–%d failed (%s). Retrying row by row…",
                                start + 1, start + len(chunk), short_error(e))
-                failed += self._insert_one_by_one(insert_sql, chunk, start, error_callback)
+                failed += self._insert_one_by_one(insert_sql, chunk, start, error_callback, report)
             if progress_callback:
                 progress_callback(start + len(chunk), total)
 
@@ -254,9 +259,12 @@ class SqlServerClient:
             logger.warning("%d of %d rows were rejected.", failed, total)
         return failed
 
-    def _insert_one_by_one(self, insert_sql: str, rows: list, offset: int, error_callback) -> int:
+    def _insert_one_by_one(self, insert_sql: str, rows: list, offset: int, error_callback, report=None) -> int:
+        """Retry a failed batch one row at a time (slow), reporting progress as it goes."""
         failed = 0
         for i, row in enumerate(rows, start=offset):
+            if report and i > offset and (i - offset) % ROW_RETRY_PROGRESS_EVERY == 0:
+                report(i)
             try:
                 self.cursor.execute(insert_sql, row)
                 self.conn.commit()

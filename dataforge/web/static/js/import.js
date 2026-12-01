@@ -1,5 +1,6 @@
 // Import page: upload -> check table -> review mapping and types -> import (background job, polled).
-import { $, api, fmt, formatBytes, make, toast } from "./common.js";
+import { $, api, fmt, formatBytes, loadingNote, make, refreshRunningBadge, relativeTime, sendFile, toast } from "./common.js";
+import { ProgressView, clock, genericLabels, insertStats } from "./progress.js";
 
 const POLL_MS = 600;
 const workbench = $("workbench");
@@ -13,11 +14,16 @@ const el = {
   fileCard: $("file-card"), fileExt: $("file-ext"), fileName: $("file-name"), fileMeta: $("file-meta"), fileChange: $("file-change"),
   sheetField: $("sheet-field"), sheetSelect: $("sheet-select"),
   hero: $("hero"), heroTitle: $("hero-title"), dropveil: $("dropveil"),
-  tableInput: $("table-input"), tableList: $("table-list"), tableCheck: $("table-check"), tableNote: $("table-note"),
+  tableInput: $("table-input"), tableNew: $("table-new"),
+  tablePopup: $("table-popup"), tableListbox: $("table-listbox"), tableCount: $("table-count"), tablePicker: $("table-picker"), tableNote: $("table-note"),
+  stepper: $("stepper"), recent: $("recent"), recentBody: $("recent-body"),
+  mapSearch: $("map-search"), mapSearchWrap: $("map-search-wrap"),
   modeNote: $("mode-note"),
   summary: $("summary"), sumRows: $("sum-rows"), sumCols: $("sum-cols"), sumTable: $("sum-table"), plan: $("plan"),
   importBtn: $("import-btn"), importReason: $("import-reason"),
-  progress: $("progress"), progressFill: $("progress-fill"), progressStatus: $("progress-status"), progressCount: $("progress-count"),
+  progress: $("progress"), announcer: $("announcer"),
+  heroProgress: $("hero-progress"), uploadBar: $("upload-progress"), uploadFill: $("upload-fill"), uploadStatus: $("upload-status"), uploadCancel: $("upload-cancel"),
+  jobbar: $("jobbar"), jobbarTitle: $("jobbar-title"), jobbarSub: $("jobbar-sub"), jobbarClose: $("jobbar-close"), jobbarProgress: $("jobbar-progress"),
   result: $("result"), resultTitle: $("result-title"), resultBody: $("result-body"), resultActions: $("result-actions"),
   startOver: $("start-over"),
   mappingPanel: $("mapping-panel"), mappingTitle: $("mapping-title"), mappingSub: $("mapping-sub"), mappingTools: $("mapping-tools"),
@@ -34,11 +40,36 @@ const state = {
   mapping: {},         // file column -> SQL column | null. For a new table: column -> itself (included) | null
   types: {},           // new table: file column -> SQL type
   filter: "all",
+  mapQuery: "",        // "Find a column" text
   phase: "idle",       // idle | uploading | checking | importing | done
   jobId: null,
   logCursor: 0,
   logEntries: 0,
+  lastStage: null,     // the import stage last announced
+  lastJob: null,       // the last job state polled, so a lost connection still shows where it was
+  refreshing: false,   // switching sheets: panels show their old content dimmed
+  uploadAbort: null,   // AbortController of the upload in flight
+  importFailed: false, // the last import attempt failed (shown on the step bar)
+  recent: [],          // the last few history entries, for the landing view
+  tables: [],          // every table in the database ("schema.table")
+  tablesLoaded: false,
 };
+
+const progressView = new ProgressView(el.progress);
+const PAGE_TITLE = document.title;
+const JOB_KEY = "dataforge.job";  // sessionStorage: the running import, so a reload can pick it up again
+
+function setTitle(prefix) { document.title = prefix ? `${prefix} · ${PAGE_TITLE}` : PAGE_TITLE; }
+
+// Tell screen-reader users about milestones (not every progress tick).
+function announce(text) {
+  el.announcer.textContent = "";
+  requestAnimationFrame(() => { el.announcer.textContent = text; });
+}
+
+function rememberJob(id) { try { sessionStorage.setItem(JOB_KEY, id); } catch { /* storage unavailable */ } }
+function forgetJob() { try { sessionStorage.removeItem(JOB_KEY); } catch { /* storage unavailable */ } }
+function savedJob() { try { return sessionStorage.getItem(JOB_KEY); } catch { return null; } }
 
 const tableName = () => el.tableInput.value.trim();
 const mode = () => document.querySelector('input[name="mode"]:checked').value;
@@ -51,6 +82,7 @@ function setNote(node, text, kind) {
 }
 
 function log(message, level = "INFO", time = new Date().toLocaleTimeString([], { hour12: false })) {
+  el.logPanel.hidden = false;  // the Activity panel appears with its first entry
   const li = make("li", level === "ERROR" ? "is-error" : level === "WARN" ? "is-warn" : "");
   li.append(make("span", "log__time", time), make("span", "log__level", level), make("span", "log__msg", message));
   el.log.append(li);
@@ -110,10 +142,13 @@ const tableColumn = (name) => current()?.table_columns.find((c) => c.name === na
 // ── Tables ─────────────────────────────────────────────
 
 async function loadTables() {
+  loadingNote(el.tableNote, "Loading tables…");
   try {
     const { tables } = await api("GET", "/api/tables");
-    el.tableList.replaceChildren(...tables.map((t) => { const o = make("option"); o.value = t; return o; }));
-    if (!current()) setNote(el.tableNote, `${plural(tables.length, "table")} in the database. Type a new name to create one.`);
+    state.tables = tables;
+    state.tablesLoaded = true;
+    if (picker.open) refreshPicker();
+    if (!current()) setNote(el.tableNote, `${plural(tables.length, "table")} — pick one, or press + to create a new table.`);
   } catch (e) {
     setNote(el.tableNote, "Couldn't load the table list — you can still type a name.", "error");
     log(`Could not load tables: ${e.message}`, "WARN");
@@ -123,7 +158,8 @@ async function loadTables() {
 // ── Step 1: file ───────────────────────────────────────
 
 function resetForUpload(upload) {
-  Object.assign(state, { upload, analysis: null, mapping: {}, types: {}, filter: "all" });
+  Object.assign(state, { upload, analysis: null, mapping: {}, types: {}, filter: "all", mapQuery: "" });
+  el.mapSearch.value = "";
 }
 
 async function uploadFile(file) {
@@ -135,23 +171,47 @@ async function uploadFile(file) {
   }
   resetForUpload(null);
   state.phase = "uploading";
+  state.importFailed = false;
   hideResult();
   el.progress.hidden = true;
-  el.heroTitle.textContent = `Reading ${file.name}…`;
+  const abort = new AbortController();
+  state.uploadAbort = abort;
+  let readingTimer = null;
+  showUploadProgress(file, { phase: "upload", loaded: 0, total: file.size });
   render();
 
   const form = new FormData();
   form.append("file", file);
   try {
-    resetForUpload(await api("POST", "/api/uploads", form));
+    const summary = await sendFile("/api/uploads", form, {
+      signal: abort.signal,
+      onProgress: (p) => {
+        if (p.phase === "upload") return showUploadProgress(file, p);
+        if (readingTimer) return;
+        // All bytes sent: the server now reads, cleans and profiles every row.
+        const since = Date.now();
+        const tick = () => showUploadProgress(file, { phase: "reading", seconds: (Date.now() - since) / 1000 });
+        tick();
+        readingTimer = setInterval(tick, 1000);
+      },
+    });
+    resetForUpload(summary);
     const up = state.upload;
     log(`Read ${up.filename}${up.sheet ? ` (sheet '${up.sheet}')` : ""}: ${plural(up.total_rows, "row")} × ${plural(up.columns.length, "column")}.`);
+    announce(`${up.filename} is ready: ${plural(up.total_rows, "row")}, ${plural(up.columns.length, "column")}.`);
   } catch (e) {
-    log(e.message, "ERROR");
-    showResult("error", "Couldn't read the file", e.message);
+    if (e.data?.cancelled) {
+      log(`Stopped uploading ${file.name}.`, "WARN");
+    } else {
+      log(e.message, "ERROR");
+      showResult("error", "Couldn't read the file", e.message);
+    }
   } finally {
+    clearInterval(readingTimer);
+    state.uploadAbort = null;
     state.phase = "idle";
     el.heroTitle.textContent = "Drop a spreadsheet to start";
+    el.heroProgress.hidden = true;
     el.fileInput.value = "";
     render();
   }
@@ -159,10 +219,33 @@ async function uploadFile(file) {
   else if (state.upload && dbConfigured) el.tableInput.focus();
 }
 
+function showUploadProgress(file, p) {
+  el.heroProgress.hidden = false;
+  if (p.phase === "upload") {
+    const total = p.total || file.size;
+    const fraction = total ? Math.min(1, p.loaded / total) : 0;
+    el.heroTitle.textContent = `Uploading ${file.name}`;
+    el.uploadBar.classList.remove("is-indeterminate");
+    el.uploadBar.classList.add("is-live");
+    el.uploadFill.style.transform = `scaleX(${fraction})`;
+    el.uploadBar.firstElementChild.setAttribute("aria-valuenow", String(Math.floor(fraction * 100)));
+    el.uploadStatus.textContent = `${formatBytes(p.loaded)} of ${formatBytes(total)} · ${Math.floor(fraction * 100)}%`;
+  } else {
+    el.heroTitle.textContent = `Reading ${file.name}`;
+    el.uploadBar.classList.add("is-indeterminate");
+    el.uploadBar.classList.remove("is-live");
+    el.uploadFill.style.transform = "";
+    el.uploadBar.firstElementChild.removeAttribute("aria-valuenow");
+    const slow = p.seconds >= 5 ? " — large files take a little while" : "";
+    el.uploadStatus.textContent = `Cleaning values and detecting column types… ${clock(p.seconds)}${slow}`;
+  }
+}
+
 async function changeSheet() {
   const sheet = el.sheetSelect.value;
   if (!state.upload || sheet === state.upload.sheet || state.phase !== "idle") return;
   state.phase = "uploading";
+  state.refreshing = true;
   render();
   try {
     const summary = await api("GET", `/api/uploads/${state.upload.upload_id}?sheet=${encodeURIComponent(sheet)}`);
@@ -173,6 +256,7 @@ async function changeSheet() {
     toast(e.message, "error");
   } finally {
     state.phase = "idle";
+    state.refreshing = false;
     render();
   }
   if (state.upload && tableName()) checkTable();
@@ -184,7 +268,8 @@ async function checkTable() {
   if (!dbConfigured || !state.upload || !tableName() || state.phase !== "idle") return;
   const requested = tableName();
   state.phase = "checking";
-  setNote(el.tableNote, "Checking table…");
+  loadingNote(el.tableNote, `Looking at ${requested}…`);
+  el.tablePicker.classList.add("is-loading");
   render();
   try {
     state.analysis = await api("POST", "/api/analyze", {
@@ -202,6 +287,7 @@ async function checkTable() {
     log(e.message, "ERROR");
   } finally {
     state.phase = "idle";
+    el.tablePicker.classList.remove("is-loading");
     render();
   }
 }
@@ -352,8 +438,36 @@ function chips(columns, className = "") {
   return box;
 }
 
+// While a table is being looked at for the first time: the file's columns, with placeholders for the rest.
+function renderMappingSkeleton() {
+  el.mappingPanel.hidden = false;
+  el.mappingPanel.classList.remove("is-refreshing");
+  el.mappingPanel.setAttribute("aria-busy", "true");
+  el.mappingTitle.textContent = "Looking at the table…";
+  el.mappingSub.textContent = `Reading the columns of ${tableName()} and matching them to the file.`;
+  el.mappingTools.replaceChildren();
+  el.mappingFilters.replaceChildren(...[0, 1, 2].map(() => make("span", "skeleton skeleton--chip")));
+  el.mappingLegend.hidden = true;
+  const placeholder = (className) => { const d = make("div"); d.append(make("span", `skeleton ${className}`)); return d; };
+  const rows = state.upload.columns.slice(0, 8).map((col) => {
+    const file = make("div", "map__file");
+    const text = make("span");
+    text.append(make("span", "map__name", col), make("span", "skeleton skeleton--sub"));
+    file.append(text);
+    return mapRow("", file, make("div"), placeholder("skeleton--control"), placeholder("skeleton--chip"));
+  });
+  el.map.replaceChildren(mapRow("map__row--head", make("span", null, "File column"), make("span"),
+    make("span", null, "Table column"), make("span")), ...rows);
+  el.mapEmpty.hidden = true;
+  el.mapFoot.hidden = true;
+}
+
 function renderMapping() {
   const a = current();
+  const checking = state.phase === "checking";
+  if (!a && checking && state.upload) return renderMappingSkeleton();
+  el.mappingPanel.removeAttribute("aria-busy");
+  el.mappingPanel.classList.toggle("is-refreshing", !!a && (checking || state.refreshing));
   el.mappingPanel.hidden = !a;
   if (!a) return;
 
@@ -383,6 +497,9 @@ function renderMapping() {
     : [["Reset to suggestions", () => { state.mapping = suggestedMapping(); }],
        ["Skip all", () => { for (const c of columns) state.mapping[c] = null; }]], locked);
   el.mappingLegend.hidden = isNew;
+  el.mapSearchWrap.hidden = columns.length <= 8;  // only worth it for wide files
+  const query = state.mapQuery.trim().toLowerCase();
+  const matchesQuery = (c) => !query || c.toLowerCase().includes(query) || (state.mapping[c] || "").toLowerCase().includes(query);
 
   // Filters
   const filters = FILTERS[isNew ? "new" : "existing"];
@@ -401,7 +518,7 @@ function renderMapping() {
   // Rows
   const rows = [mapRow("map__row--head", make("span", null, "File column"), make("span"),
     make("span", null, isNew ? "New column" : "Table column"), make("span", null, isNew ? "Type" : "Match"))];
-  for (const col of columns.filter((c) => test(kinds[c], notes[c]))) {
+  for (const col of columns.filter((c) => test(kinds[c], notes[c]) && matchesQuery(c))) {
     const kind = kinds[col];
     let target, last;
     if (isNew) {
@@ -430,6 +547,7 @@ function renderMapping() {
   }
   el.map.replaceChildren(...rows);
   el.mapEmpty.hidden = rows.length > 1;
+  el.mapEmpty.textContent = query ? `No columns match “${state.mapQuery.trim()}”.` : "No columns match this filter.";
 
   // Footer: problems first, then what the table won't get
   el.mapFoot.className = "map__foot";
@@ -469,6 +587,7 @@ const TARGET_LABEL = { skip: (a) => (a.table_exists ? "skipped" : "excluded"), n
 function renderPreview() {
   const preview = state.upload?.preview;
   el.previewPanel.hidden = !preview;
+  el.previewPanel.classList.toggle("is-refreshing", !!preview && state.refreshing);
   if (!preview) return;
 
   const a = current();
@@ -516,14 +635,14 @@ function renderPreview() {
 
 function readiness() {
   if (state.phase === "importing" || state.phase === "done") return { ok: false, reason: "" };
-  if (state.phase === "uploading") return { ok: false, reason: "Reading file…" };
+  if (state.phase === "uploading") return { ok: false, reason: state.upload ? "Loading the sheet…" : "Loading the file…" };
   if (!state.upload) return { ok: false, reason: "Choose a file to begin." };
   if (!dbConfigured) return { ok: false, reason: "Connect a database in Settings to import." };
   if (!state.upload.total_rows) return { ok: false, reason: "This sheet has no data rows." };
   if (!tableName()) return { ok: false, reason: "Enter the target table." };
   if (state.phase === "checking") return { ok: false, reason: "Checking table…" };
   const a = current();
-  if (!a) return { ok: false, reason: "Press Check to look at the table." };
+  if (!a) return { ok: false, reason: "Pick a table from the list, or type a name and press Enter." };
 
   if (Object.values(state.mapping).every((v) => !v)) {
     return { ok: false, reason: a.table_exists ? "Map at least one column." : "Include at least one column." };
@@ -562,7 +681,7 @@ function render() {
 
   // file
   el.hero.hidden = !!up;
-  el.hero.classList.toggle("is-busy", state.phase === "uploading");
+  el.hero.classList.toggle("is-busy", state.phase === "uploading" && !up);
   el.fileEmpty.hidden = !!up;
   el.fileCard.hidden = !up;
   el.fileBrowse.disabled = locked;
@@ -588,7 +707,8 @@ function render() {
 
   // table
   el.tableInput.disabled = !dbConfigured || frozen;
-  el.tableCheck.disabled = !dbConfigured || !up || !tableName() || frozen || state.phase === "checking";
+  el.tableNew.disabled = !dbConfigured || frozen;
+  if (el.tableInput.disabled) closePicker();
   if (a && state.phase === "done") {
     setNote(el.tableNote, a.table_exists ? `Imported into ${a.table_name}.` : `Created ${a.table_name}.`, "existing");
   } else if (a) {
@@ -616,7 +736,7 @@ function render() {
     el.sumTable.replaceChildren(a.table_name);
     if (!a.table_exists) el.sumTable.append(make("span", "tag tag--new", "new"));
   }
-  const steps = state.phase === "done" ? [] : planSteps();
+  const steps = state.phase === "done" || state.phase === "importing" || !el.progress.hidden ? [] : planSteps();
   el.plan.hidden = !steps.length;
   el.plan.replaceChildren(...steps.map(([text, kind]) => make("li", kind ? `is-${kind}` : null, text)));
 
@@ -634,6 +754,114 @@ function render() {
 
   renderMapping();
   renderPreview();
+  renderStepper();
+  renderRecent();
+}
+
+// ── Step bar ───────────────────────────────────────────
+
+const STEP_ICONS = { upload: "import", map: "map", check: "review", import: "database" };
+
+function fitWarnings() {
+  const a = current();
+  if (!a) return 0;
+  return state.upload.columns.filter((c) => state.mapping[c]
+    && fitNote(c, a.table_exists ? tableColumn(state.mapping[c])?.type : state.types[c])).length;
+}
+
+// [status, caption] for each step. status: upcoming | current | working | done | warning | failed
+function stepStates() {
+  const up = state.upload;
+  const a = current();
+  const importing = state.phase === "importing";
+  const done = state.phase === "done";
+  const included = Object.values(state.mapping).filter(Boolean).length;
+  const mapped = !!a && included > 0 && !duplicateTargets().size && !missingRequired().length;
+  const warnings = mapped ? fitWarnings() : 0;
+  const stats = state.lastJob ? insertStats(state.lastJob) : null;
+
+  return {
+    upload: up ? ["done", up.filename]
+      : state.phase === "uploading" ? ["working", "Uploading…"]
+      : ["current", "Choose a file"],
+    map: !up ? ["upcoming", "Match them to a table"]
+      : state.phase === "checking" ? ["working", `Looking at ${tableName()}…`]
+      : !a ? ["current", "Pick the destination table"]
+      : mapped ? ["done", `${a.table_name} · ${included} of ${up.columns.length} columns`]
+      : ["current", duplicateTargets().size ? "Fix the duplicate columns" : missingRequired().length ? "Map the required columns" : "Map at least one column"],
+    check: !mapped ? ["upcoming", "Review the preview"]
+      : importing || done ? ["done", warnings ? `${plural(warnings, "warning")} accepted` : "Looks good"]
+      : warnings ? ["warning", `${plural(warnings, "column")} to review`]
+      : ["done", "Looks good"],
+    import: importing ? ["working", stats?.fraction != null ? `Importing · ${Math.floor(stats.fraction * 100)}%` : "Starting…"]
+      : done ? ["done", `${plural(state.lastJob?.rows_imported ?? up?.total_rows ?? 0, "row")} imported`]
+      : state.importFailed ? ["failed", "Failed — see the result"]
+      : readiness().ok ? ["current", a?.table_exists && mode() === "replace" ? "Ready — replaces the rows" : "Ready to import"]
+      : ["upcoming", "Write to SQL Server"],
+  };
+}
+
+function renderStepper() {
+  const states = stepStates();
+  for (const li of el.stepper.children) {
+    const [status, caption] = states[li.dataset.step];
+    li.className = `stepper__step is-${status}`;
+    li.querySelector("[data-step-sub]").textContent = caption;
+    li.querySelector("use").setAttribute("href",
+      status === "done" ? "#i-tick" : status === "failed" ? "#i-cross" : `#i-${STEP_ICONS[li.dataset.step]}`);
+    const button = li.querySelector("button");
+    if (status === "current" || status === "working") button.setAttribute("aria-current", "step");
+    else button.removeAttribute("aria-current");
+  }
+}
+
+function goToStep(step) {
+  const target = {
+    upload: () => (state.upload ? el.fileCard : el.hero),
+    map: () => (current() ? el.mappingPanel : el.tableInput),
+    check: () => (state.upload ? el.previewPanel : el.hero),
+    import: () => el.importBtn,
+  }[step]();
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (target === el.tableInput && !el.tableInput.disabled) el.tableInput.focus({ preventScroll: true });
+}
+
+// ── Recent imports (landing view) ──────────────────────
+
+const RESULT_BADGE = { succeeded: ["Completed", "exact"], partial: ["Some rows rejected", "fuzzy"], failed: ["Failed", "dupe"] };
+
+function recentRow(entry) {
+  const tr = make("tr");
+  const ext = (entry.file_name.split(".").pop() || "").toUpperCase();
+  const file = make("td", "is-file");
+  file.append(make("span", `filetag${ext === "CSV" ? " is-csv" : ""}`, ext), entry.file_name);
+  file.title = entry.file_name;
+  const modeCell = make("td");
+  modeCell.append(make("span", `pill${entry.mode === "replace" ? " pill--danger" : ""}`, entry.mode === "replace" ? "Replace" : "Append"));
+  const [label, kind] = RESULT_BADGE[entry.state] || [entry.state, "skip"];
+  const result = make("td");
+  result.append(make("span", `badge badge--${kind}`, label));
+  const when = make("td", "num", relativeTime(entry.started_at));
+  when.title = new Date(entry.started_at).toLocaleString();
+  tr.append(file, make("td", "mono", entry.table_name), modeCell, make("td", "num is-num", fmt(entry.rows_imported)), result, when);
+  return tr;
+}
+
+function renderRecent() {
+  el.recent.hidden = !!state.upload || state.phase === "uploading" || !state.recent.length;
+  if (!el.recent.hidden && el.recentBody.childElementCount !== state.recent.length) {
+    el.recentBody.replaceChildren(...state.recent.map(recentRow));
+  }
+}
+
+async function loadRecent() {
+  try {
+    ({ entries: state.recent } = await api("GET", "/api/history?limit=5"));
+    el.recentBody.replaceChildren(...state.recent.map(recentRow));
+  } catch {
+    state.recent = [];
+  }
+  renderRecent();
 }
 
 // ── Import ─────────────────────────────────────────────
@@ -651,6 +879,17 @@ async function confirmReplace() {
   });
 }
 
+function stageLabels() {
+  const a = current();
+  const table = a?.table_name || tableName();
+  return {
+    read: "Read the file",
+    connect: "Connect to SQL Server",
+    prepare: a && !a.table_exists ? `Create ${table}` : mode() === "replace" ? `Empty ${table} (undone if anything fails)` : "Check the table",
+    insert: "Insert rows",
+  };
+}
+
 async function startImport() {
   if (!readiness().ok || !(await confirmReplace())) return;
   const a = current();
@@ -658,8 +897,14 @@ async function startImport() {
   hideResult();
   state.phase = "importing";
   state.logCursor = 0;
-  setProgress(null, "Starting…");
+  state.lastStage = null;
+  state.lastJob = null;
+  state.jobId = null;
+  state.importFailed = false;
   el.progress.hidden = false;
+  progressView.start(stageLabels());
+  setTitle("Importing…");
+  announce("Import started.");
   render();
 
   const body = {
@@ -675,6 +920,8 @@ async function startImport() {
   try {
     const { job_id } = await api("POST", "/api/imports", body);
     state.jobId = job_id;
+    rememberJob(job_id);
+    refreshRunningBadge();
     poll();
   } catch (e) {
     finishImport({ state: "failed", error: e.message });
@@ -687,9 +934,13 @@ async function poll(failures = 0) {
     for (const entry of job.logs) log(entry.message, entry.level, entry.time);
     state.logCursor = job.log_cursor;
 
-    const inserting = job.rows_done > 0 && job.rows_total;
-    setProgress(inserting ? job.rows_done / job.rows_total : null, job.message,
-      inserting ? `${fmt(job.rows_done)} / ${fmt(job.rows_total)}` : "");
+    const labels = stageLabels();
+    const stats = progressView.update(job, labels);
+    if (job.stage !== state.lastStage && labels[job.stage]) announce(`${labels[job.stage]}…`);
+    state.lastStage = job.stage;
+    state.lastJob = job;
+    renderStepper();
+    setTitle(stats.fraction !== null ? `${Math.floor(stats.fraction * 100)}% imported` : "Importing…");
 
     if (job.finished) return finishImport(job);
     setTimeout(() => poll(0), POLL_MS);
@@ -699,19 +950,14 @@ async function poll(failures = 0) {
   }
 }
 
-function setProgress(fraction, status, count = "", done = false) {
-  el.progress.classList.toggle("is-indeterminate", fraction === null);
-  el.progress.classList.toggle("is-done", done);
-  el.progressFill.style.transform = fraction === null ? "" : `scaleX(${Math.min(1, fraction)})`;
-  el.progressStatus.textContent = status;
-  el.progressCount.textContent = count;
-}
-
 function finishImport(job) {
   const table = current()?.table_name || tableName();
+  forgetJob();
+  setTitle("");
+  if (state.jobId) progressView.update({ ...state.lastJob, ...job, finished: true }, stageLabels());
   if (job.state === "succeeded" || job.state === "partial") {
     state.phase = "done";
-    setProgress(1, job.state === "partial" ? "Finished with rejected rows" : "Done", plural(job.rows_imported, "row"), true);
+    announce(`Import finished: ${plural(job.rows_imported, "row")} imported${job.rows_failed ? `, ${fmt(job.rows_failed)} rejected` : ""}.`);
     if (job.state === "partial") {
       showResult("warning", `${plural(job.rows_imported, "row")} imported · ${fmt(job.rows_failed)} rejected`,
         "SQL Server rejected some rows (wrong type or too long for the column). The first ones are listed under Activity.", true);
@@ -724,7 +970,9 @@ function finishImport(job) {
     }
   } else {
     state.phase = "idle";
-    el.progress.hidden = true;
+    state.importFailed = true;
+    el.progress.hidden = !state.jobId;  // keep the steps visible to show where it stopped
+    announce(`Import failed. ${job.error || ""}`);
     if (job.error && !job.logs) log(job.error, "ERROR");
     showResult("error", "Import failed", job.error || "Unknown error — see Activity.");
     el.logPanel.open = true;
@@ -742,13 +990,242 @@ function showResult(kind, title, body, offerRestart = false) {
 
 function hideResult() { el.result.hidden = true; }
 
+// ── An import that kept running while the page reloaded ──
+
+async function resumeJob() {
+  const id = savedJob();
+  if (!id) return;
+  const view = new ProgressView(el.jobbarProgress);
+  el.jobbar.hidden = false;
+  let failures = 0;
+
+  const finish = (job) => {
+    forgetJob();
+    const ok = job.state !== "failed";
+    el.jobbar.classList.add(job.state === "succeeded" ? "is-success" : ok ? "is-warning" : "is-error");
+    el.jobbarTitle.textContent = ok
+      ? `${plural(job.rows_imported, "row")} imported into ${job.table_name}${job.rows_failed ? ` · ${fmt(job.rows_failed)} rejected` : ""}`
+      : `Import into ${job.table_name} failed`;
+    if (!ok && job.error) el.jobbarSub.textContent = job.error;
+    el.jobbarClose.hidden = false;
+    toast(el.jobbarTitle.textContent, job.state === "succeeded" ? "success" : ok ? "warning" : "error");
+  };
+
+  const tick = async () => {
+    try {
+      const job = await api("GET", `/api/imports/${id}?since=1000000000`);  // no logs needed here
+      el.jobbarTitle.textContent = `Importing into ${job.table_name}`;
+      el.jobbarSub.textContent = `${job.file_name} · ${job.mode === "replace" ? "Replace" : "Append"} · still running on the server after this page reloaded`;
+      view.update(job, genericLabels(job));
+      if (job.finished) return finish(job);
+      setTimeout(tick, POLL_MS);
+    } catch (e) {
+      if (e.status === 404) { forgetJob(); el.jobbar.hidden = true; return; }
+      if (++failures < 5) return setTimeout(tick, POLL_MS * 2);
+      el.jobbarSub.textContent = `Lost contact with the server: ${e.message}`;
+    }
+  };
+  tick();
+}
+
 function startOver() {
-  Object.assign(state, { upload: null, analysis: null, checkedInput: null, mapping: {}, types: {}, filter: "all", jobId: null, phase: "idle" });
+  Object.assign(state, { upload: null, analysis: null, checkedInput: null, mapping: {}, types: {}, filter: "all", jobId: null, phase: "idle",
+    importFailed: false, lastJob: null });
+  loadRecent();
   el.progress.hidden = true;
   hideResult();
   document.querySelector(`input[name="mode"][value="${defaultMode}"]`).checked = true;
   render();
   el.fileInput.click();
+}
+
+// ── Table picker (combobox) ───────────────────────────
+// The field filters the list as you type; arrows move, Enter chooses, Esc closes. Tables are grouped by
+// schema (recently imported ones first) and, when the name is new, the last option creates it.
+
+const PICKER_LIMIT = 200;
+const NEW_TABLE_NAME = /^(?:[A-Za-z0-9_]+\.)?[A-Za-z0-9_]+$/;
+const picker = { open: false, active: -1, items: [], matches: 0, creating: false };
+
+const defaultSchema = () => workbench.dataset.schema || "dbo";
+const qualifyName = (name) => (name.includes(".") ? name : `${defaultSchema()}.${name}`);
+const schemaOf = (name) => name.slice(0, name.indexOf("."));
+const tablePart = (name) => name.slice(name.indexOf(".") + 1);
+
+function svgIcon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+function highlighted(text, query) {
+  const fragment = document.createDocumentFragment();
+  const at = query ? text.toLowerCase().indexOf(query) : -1;
+  if (at < 0) {
+    fragment.append(text);
+  } else {
+    fragment.append(text.slice(0, at), make("mark", null, text.slice(at, at + query.length)), text.slice(at + query.length));
+  }
+  return fragment;
+}
+
+function pickerItems() {
+  const raw = tableName();
+  const query = raw.toLowerCase();
+  const items = [];
+  if (!query) {
+    const recent = [...new Set(state.recent.map((e) => e.table_name))].filter((t) => state.tables.includes(t)).slice(0, 4);
+    for (const t of recent) items.push({ kind: "table", value: t, group: "Recently imported", label: t });
+  }
+  const matches = state.tables.filter((t) => !query || t.toLowerCase().includes(query));
+  picker.matches = matches.length;
+  for (const t of matches.slice(0, PICKER_LIMIT)) items.push({ kind: "table", value: t, group: schemaOf(t), label: tablePart(t) });
+  const exists = state.tables.some((t) => t.toLowerCase() === qualifyName(raw).toLowerCase());
+  if (raw && !raw.endsWith(".") && !exists && NEW_TABLE_NAME.test(raw)) {
+    items.push({ kind: "new", value: qualifyName(raw), group: "New table" });
+  }
+  return items;
+}
+
+// The option Enter would choose: an exact match, else "create" when making a new table, else the first match.
+function defaultActive() {
+  const raw = tableName().toLowerCase();
+  if (!raw) return -1;
+  const exact = picker.items.findIndex((i) => i.kind === "table" && i.value.toLowerCase() === qualifyName(raw).toLowerCase());
+  if (exact >= 0) return exact;
+  const create = picker.items.findIndex((i) => i.kind === "new");
+  if (picker.creating && create >= 0) return create;
+  return picker.items.length ? 0 : -1;
+}
+
+function renderPicker() {
+  const query = tableName().toLowerCase();
+  const mark = query.includes(".") ? query.slice(query.indexOf(".") + 1) : query;
+  const analysed = current()?.table_name;
+  const nodes = [];
+  let group = null;
+  picker.items.forEach((item, i) => {
+    if (item.group !== group) {
+      group = item.group;
+      const head = make("div", "picker__group", group);
+      head.setAttribute("role", "presentation");
+      nodes.push(head);
+    }
+    const option = make("div", "picker__option" + (item.kind === "new" ? " picker__option--new" : "") + (item.value === analysed ? " is-current" : ""));
+    option.id = `table-option-${i}`;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", String(i === picker.active));
+    if (item.kind === "new") {
+      option.append(svgIcon("plus"), make("span", null, "Create "), make("b", "mono", item.value));
+    } else {
+      const name = make("span", "picker__name");
+      name.append(highlighted(item.label, item.group === "Recently imported" ? query : mark));
+      option.append(svgIcon("database"), name);
+    }
+    option.addEventListener("mousedown", (e) => { e.preventDefault(); choose(i); });
+    option.addEventListener("mousemove", () => { if (picker.active !== i) setActive(i, false); });
+    nodes.push(option);
+  });
+  if (!picker.items.length) {
+    nodes.push(make("div", "picker__empty",
+      !state.tablesLoaded ? "Loading tables…"
+        : !state.tables.length ? "No tables yet — type a name to create one."
+        : `No table matches “${tableName()}”.`));
+  }
+  el.tableListbox.replaceChildren(...nodes);
+  const total = state.tables.length;
+  el.tableCount.textContent = !state.tablesLoaded ? ""
+    : query ? `${fmt(picker.matches)} of ${plural(total, "table")}${picker.matches > PICKER_LIMIT ? ` · first ${PICKER_LIMIT}` : ""}`
+    : plural(total, "table");
+  if (picker.active >= 0) el.tableInput.setAttribute("aria-activedescendant", `table-option-${picker.active}`);
+  else el.tableInput.removeAttribute("aria-activedescendant");
+}
+
+function setActive(index, scroll = true) {
+  picker.active = index;
+  el.tableListbox.querySelectorAll("[role=option]").forEach((o) => o.setAttribute("aria-selected", String(o.id === `table-option-${index}`)));
+  if (index >= 0) el.tableInput.setAttribute("aria-activedescendant", `table-option-${index}`);
+  if (scroll && index >= 0) $(`table-option-${index}`)?.scrollIntoView({ block: "nearest" });
+}
+
+function refreshPicker() {
+  picker.items = pickerItems();
+  picker.active = defaultActive();
+  renderPicker();
+  positionPicker();
+}
+
+function openPicker() {
+  if (el.tableInput.disabled || picker.open) return;
+  picker.open = true;
+  el.tablePopup.hidden = false;
+  el.tablePicker.classList.add("is-open");
+  el.tableInput.setAttribute("aria-expanded", "true");
+  refreshPicker();
+}
+
+function closePicker() {
+  if (!picker.open) return;
+  picker.open = false;
+  picker.active = -1;
+  picker.creating = false;
+  el.tablePopup.hidden = true;
+  el.tablePicker.classList.remove("is-open");
+  el.tableInput.setAttribute("aria-expanded", "false");
+  el.tableInput.removeAttribute("aria-activedescendant");
+}
+
+// Fixed position, so the scrolling options panel can't clip it; opens upwards when there's no room below.
+function positionPicker() {
+  if (!picker.open) return;
+  const box = el.tablePicker.getBoundingClientRect();
+  const width = Math.min(Math.max(box.width, 340), window.innerWidth - 16);
+  const left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8));
+  const below = window.innerHeight - box.bottom - 12;
+  const above = box.top - 12;
+  const up = below < 240 && above > below;
+  Object.assign(el.tablePopup.style, {
+    left: `${left}px`, width: `${width}px`,
+    top: up ? "auto" : `${box.bottom + 4}px`,
+    bottom: up ? `${window.innerHeight - box.top + 4}px` : "auto",
+  });
+  el.tableListbox.style.maxHeight = `${Math.max(140, Math.min(320, (up ? above : below) - 44))}px`;
+  el.tablePopup.classList.toggle("is-up", up);
+}
+
+function choose(index) {
+  const item = picker.items[index];
+  if (!item) return;
+  el.tableInput.value = item.value;
+  closePicker();
+  if (item.kind === "new") setNote(el.tableNote, `${item.value} will be created.`, "new");
+  render();
+  checkTable();
+}
+
+function pickerKeydown(e) {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!picker.open) return openPicker();
+    const n = picker.items.length;
+    if (!n) return;
+    const down = e.key === "ArrowDown";
+    setActive(picker.active < 0 ? (down ? 0 : n - 1) : (picker.active + (down ? 1 : n - 1)) % n);
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    if (picker.open && picker.active >= 0) return choose(picker.active);
+    closePicker();
+    checkTable();
+  } else if (e.key === "Escape" && picker.open) {
+    e.preventDefault();
+    closePicker();
+  } else if (e.key === "Tab") {
+    closePicker();
+  }
 }
 
 // ── Events ─────────────────────────────────────────────
@@ -757,6 +1234,16 @@ el.fileInput.addEventListener("change", () => uploadFile(el.fileInput.files[0]))
 el.fileBrowse.addEventListener("click", () => el.fileInput.click());
 el.fileChange.addEventListener("click", () => el.fileInput.click());
 el.sheetSelect.addEventListener("change", changeSheet);
+el.mapSearch.addEventListener("input", () => { state.mapQuery = el.mapSearch.value; renderMapping(); });
+el.uploadCancel.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  state.uploadAbort?.abort();
+});
+el.jobbarClose.addEventListener("click", () => { el.jobbar.hidden = true; });
+window.addEventListener("beforeunload", (e) => {
+  if (state.uploadAbort) e.preventDefault();  // leaving would cancel the upload (a running import carries on)
+});
 
 // Drop a file anywhere on the page.
 let dragDepth = 0;
@@ -779,16 +1266,54 @@ window.addEventListener("drop", (e) => {
 });
 
 el.tableInput.addEventListener("input", () => {
-  if (state.analysis && !current()) setNote(el.tableNote, "Press Check (or Enter) to look at this table.");
+  if (state.analysis && !current()) setNote(el.tableNote, "Pick a table from the list, or press Enter.");
+  if (picker.open) refreshPicker();
+  else openPicker();
   render();
 });
-el.tableInput.addEventListener("change", () => { if (!current()) checkTable(); });
-el.tableInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); checkTable(); } });
-el.tableCheck.addEventListener("click", checkTable);
+el.tableInput.addEventListener("focus", () => openPicker());
+el.tableInput.addEventListener("click", () => { if (!picker.open) openPicker(); });
+el.tableInput.addEventListener("blur", closePicker);
+el.tableInput.addEventListener("keydown", pickerKeydown);
+el.tablePopup.addEventListener("mousedown", (e) => e.preventDefault());  // keep focus in the field
+window.addEventListener("scroll", positionPicker, { passive: true, capture: true });
+window.addEventListener("resize", positionPicker);
+el.tableNew.addEventListener("click", () => {
+  const schema = workbench.dataset.schema || "dbo";
+  picker.creating = true;
+  el.tableInput.value = `${schema}.`;
+  setNote(el.tableNote, `Type the new table's name after “${schema}.”, then press Enter.`, "new");
+  el.tableInput.focus();
+  el.tableInput.setSelectionRange(el.tableInput.value.length, el.tableInput.value.length);
+  refreshPicker();
+  render();
+});
+el.stepper.addEventListener("click", (e) => {
+  const button = e.target.closest("[data-step-target]");
+  if (button) goToStep(button.dataset.stepTarget);
+});
 document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", render));
 el.previewRows.addEventListener("change", renderPreview);
 el.importBtn.addEventListener("click", startImport);
 el.startOver.addEventListener("click", startOver);
 
+// Keep the options panel within the window wherever it starts (it sits below the step bar until the
+// page scrolls), so the commit area pinned to its bottom — button, progress — is always on screen.
+const rail = document.querySelector(".rail");
+const singleColumn = window.matchMedia("(max-width: 1000px)");
+let railFrame = 0;
+function fitRail() {
+  railFrame = 0;
+  if (singleColumn.matches) { rail.style.maxHeight = ""; return; }
+  const top = Math.max(rail.getBoundingClientRect().top, 12);
+  rail.style.maxHeight = `${Math.max(360, window.innerHeight - top - 12)}px`;
+}
+window.addEventListener("scroll", () => { railFrame ||= requestAnimationFrame(fitRail); }, { passive: true });
+window.addEventListener("resize", fitRail);
+singleColumn.addEventListener("change", fitRail);
+
 render();
+fitRail();
 if (dbConfigured) loadTables();
+loadRecent();
+resumeJob();

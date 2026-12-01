@@ -206,6 +206,12 @@ def start_import():
     return jsonify(job_id=job.id), 202
 
 
+@bp.get("/imports")
+def running_imports():
+    """Imports in progress on this server (without their logs) — for the History page."""
+    return jsonify(jobs=[job.to_dict(include_logs=False) for job in services().jobs.running()])
+
+
 @bp.get("/imports/<job_id>")
 def import_status(job_id: str):
     job = services().jobs.get(job_id)

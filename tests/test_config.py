@@ -86,3 +86,4 @@ def test_new_settings_validate():
     s = Settings.from_env({"NULL_VALUES": " NULL, n/a ,, - ", "CSV_DELIMITER": "Semicolon", "SETTINGS_EDITABLE": "no"})
     assert s.imports.null_values == ("null", "n/a", "-") and s.imports.csv_delimiter == "semicolon"
     assert not s.settings_editable
+
