@@ -35,7 +35,21 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     return _nulls_to_none(df)
 
 
+def unique_column_names(names) -> list[str]:
+    """Sanitise names and make them unique and non-empty: '#' -> 'column_1', a second 'email' -> 'email_2'."""
+    result: list[str] = []
+    seen: set[str] = set()
+    for position, raw in enumerate(names, start=1):
+        base = sanitize_column_name(raw) or f"column_{position}"
+        name, n = base, 2
+        while name in seen:
+            name, n = f"{base}_{n}", n + 1
+        seen.add(name)
+        result.append(name)
+    return result
+
+
 def prepare_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     """Sanitise column names and clean values — the standard pipeline for imported files."""
-    df.columns = [sanitize_column_name(c) for c in df.columns]
+    df.columns = unique_column_names(df.columns)
     return clean_dataframe(df)

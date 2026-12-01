@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <!-- DataForge: an anvil with sparks. -->
+  <rect width="32" height="32" rx="8" fill="#17181b"/>
+  <path d="M5.5 12.5H26V16H21.5V19.5H25V23.5H9V19.5H13V16H11.2C8.6 16 6.6 14.7 5.5 12.5Z" fill="#eceae6"/>
+  <g stroke="#ff7a1a" stroke-width="1.8" stroke-linecap="round">
+    <path d="M19 9.6L18.2 6.4"/>
+    <path d="M21.6 9.8L23.6 7.2"/>
+    <path d="M23.4 11L26.6 10"/>
+  </g>
+</svg>

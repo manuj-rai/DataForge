@@ -1,29 +1,35 @@
-# Weft
+# DataForge
 
-**Weave spreadsheets into SQL Server.**
+**Forge spreadsheets into SQL Server tables.**
 
-Weft is a small self-hosted web app for getting Excel and CSV files into SQL Server tables. Drop in a file, check the cleaned preview, confirm which column goes where, and import. Every import is recorded.
+DataForge is a small self-hosted web app for getting Excel and CSV files into SQL Server. Drop in a file, check the cleaned preview, confirm where each column goes, and import. Every import is recorded.
 
-![Weft — mapping file columns to an existing table](docs/screenshot.png)
+![DataForge — mapping file columns to an existing table](docs/screenshot.png)
 
 ## Features
 
-- **Upload** `.xlsx`, `.xls` or `.csv` (drag and drop) and preview the data exactly as it will be sent: column names become `lower_snake_case`, text is trimmed, blanks become `NULL`, and `Ph:` prefixes are stripped from phone columns.
-- **Existing tables:** every file column is matched to a SQL column, by exact name first and then by similar name. You review the suggestions, change any of them, or skip a column. Duplicate targets are caught before anything is written.
-- **New tables** are created automatically, with `NVARCHAR(MAX)` columns.
-- **Append or Replace.** Replace truncates and inserts in a single transaction, so if the insert fails the original rows are kept.
+- **Drop a file anywhere on the page:** `.xlsx`, `.xls` or `.csv`. The preview shows the data exactly as it will be sent: names in `lower_snake_case`, text trimmed, blanks as `NULL`, and `Ph:` prefixes stripped from phone columns.
+- **Existing tables.** Every file column is matched to a SQL column:
+  - Exact names are matched first, then similar names are suggested.
+  - You review the suggestions or override any of them.
+  - A filter narrows the list to the columns that need review.
+  - Duplicate targets block the import.
+  - Table columns the file won't fill are listed.
+- **New tables** are created automatically with `NVARCHAR(MAX)` columns. You choose which file columns to include.
+- **The preview follows the mapping:** each header shows its destination, and skipped columns are hatched.
+- **Append or Replace.** Replace truncates and inserts in one transaction, so a failed insert keeps the original rows.
 - **Background imports with live progress.** In Append mode, rows that SQL Server rejects are skipped and reported, and the rest still go in.
-- **History** of every import: file, table, mode, rows, duration and result.
-- **Settings page** showing the active configuration (secrets masked), plus a one-click connection test.
-- **Runs on IIS** through HttpPlatformHandler, or anywhere Python runs.
+- **History** of every import, searchable by file or table.
+- **Settings page** showing the active configuration (secrets masked) and a connection test.
+- **IIS-ready.** DataForge can run as an application under an existing site (`http://localhost/dataforge`) or as a site of its own.
 
 ## Quick start
 
 Requires Python 3.10+ and the [Microsoft ODBC Driver for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server) (17 or 18).
 
 ```powershell
-git clone https://github.com/manuj-rai/Excel_Importer.git weft
-cd weft
+git clone https://github.com/manuj-rai/dataforge.git
+cd dataforge
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
@@ -35,7 +41,7 @@ python serve.py               # http://127.0.0.1:8000
 
 ## Configuration
 
-Weft is configured with environment variables, usually through a `.env` file in the project folder. Real environment variables (for example from IIS `web.config`) take precedence. See [`.env.example`](.env.example) for every option.
+DataForge is configured with environment variables, usually through a `.env` file in the project folder. Real environment variables, for example from IIS `web.config`, take precedence. See [`.env.example`](.env.example) for every option.
 
 | Variable | Default | |
 |---|---|---|
@@ -51,12 +57,13 @@ Weft is configured with environment variables, usually through a `.env` file in 
 | `MAX_UPLOAD_MB` | `50` | Upload size limit |
 | `UPLOAD_RETENTION_HOURS` | `24` | Unused uploads are deleted after this long |
 | `INSTANCE_DIR`, `LOG_DIR` | `instance`, `logs` | Uploads + history, and log files |
+| `URL_PREFIX` | — | Path prefix when hosted under a parent site, e.g. `/dataforge` (set by `install.ps1`) |
 
-Configuration is read once at startup. Restart Weft after changing it (on IIS, recycle the app pool).
+Configuration is read once at startup. Restart DataForge after changing it (on IIS, recycle the app pool).
 
 ## Hosting on IIS
 
-**Prerequisites on the server**
+**Prerequisites**
 
 - IIS, plus the [HttpPlatformHandler](https://www.iis.net/downloads/microsoft/httpplatformhandler) module
 - Python 3.10+ installed **for all users**. The per-user Microsoft Store Python can't be run by IIS.
@@ -65,36 +72,45 @@ Configuration is read once at startup. Restart Weft after changing it (on IIS, r
 **Install.** From an elevated PowerShell in the project folder:
 
 ```powershell
-.\deploy\iis\install.ps1 -PythonExe "C:\Program Files\Python312\python.exe" -Port 8085 -EnableWindowsAuth
+# as http://localhost/dataforge (an application under "Default Web Site")
+.\deploy\iis\install.ps1 -PythonExe "C:\Program Files\Python312\python.exe"
+
+# …or as a site of its own
+.\deploy\iis\install.ps1 -PythonExe "C:\Program Files\Python312\python.exe" -AppPath "/" -SiteName DataForge -Port 8085
 ```
 
 The script:
 
 1. creates `.venv` and installs the requirements
-2. creates `.env` from the example if it doesn't exist yet
+2. creates `.env` from the example if it's missing
 3. renders `deploy\iis\site\web.config` from [the template](deploy/iis/web.config.template)
-4. creates the app pool (No Managed Code, always running) and the site
+4. creates the app pool (No Managed Code, always running) and the application or site
 5. grants the app pool identity read access to the project, and write access to `instance\` and `logs\`
+6. restarts the app pool and checks `/healthz`
 
-Fill in `.env`, then run the script again.
+Add `-EnableWindowsAuth` to require a Windows login.
 
-The IIS site points at `deploy\iis\site`, a folder that contains only `web.config`. Every request is passed to the Python process, so no project file (`.env` included) can be downloaded.
+IIS points at `deploy\iis\site`, a folder that contains only `web.config`. Every request is passed to the Python process, so no project file (`.env` included) can be downloaded.
 
 **Update:** `git pull`, then run `install.ps1` again.
 
-**Troubleshooting:** check `logs\importer.log` and `logs\iis-stdout*.log`, open `/healthz`, and run `.venv\Scripts\python.exe serve.py --check`.
+**Troubleshooting:**
+
+- Check `logs\dataforge.log` and `logs\iis-stdout*.log`.
+- Open `/healthz`.
+- Run `.venv\Scripts\python.exe serve.py --check`.
 
 ### Security
 
-- Anyone who can open Weft can write to the configured database, including **Replace**, which empties a table. Keep the site internal and turn on Windows Authentication (`-EnableWindowsAuth`) or IP restrictions.
-- Give the database login only what Weft needs on the schemas you import into: `SELECT` on the catalog views, `INSERT`, `CREATE TABLE` and `ALTER` (needed for `TRUNCATE`).
+- Anyone who can open DataForge can write to the configured database, including **Replace**, which empties a table. Keep it internal and use `-EnableWindowsAuth` or IP restrictions.
+- Give the database login only what DataForge needs on the schemas you import into: `SELECT` on the catalog views, `INSERT`, `CREATE TABLE` and `ALTER` (needed for `TRUNCATE`).
 - `.env` holds the database password. It's git-ignored, and it should be readable only by administrators and the app pool identity.
 - Every `POST` request must carry an `X-Requested-With` header, which blocks cross-site form submissions.
 
 ## Project layout
 
 ```
-weft/
+dataforge/
   config.py          settings from environment / .env
   core/              file reading, cleaning, column matching (pure logic)
   db/                SQL Server client and connection strings
@@ -105,6 +121,7 @@ weft/
     static/          CSS, JS (ES modules), logo
     jobs.py          background import jobs
     uploads.py       temporary upload storage
+    prefix.py        serving under a URL prefix (IIS applications)
 deploy/iis/          web.config template and install script
 tests/               pytest suite
 serve.py             entry point (waitress)

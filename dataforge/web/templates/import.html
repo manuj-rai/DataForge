@@ -2,42 +2,43 @@
 {% block title %}Import{% endblock %}
 
 {% block content %}
-<main class="workbench" id="workbench" data-db-configured="{{ 'true' if db_configured else 'false' }}">
-  <!-- ── Ticket: three decisions, then the commit ── -->
-  <aside class="ticket" aria-label="Import settings">
+<main class="workbench" id="workbench" data-db-configured="{{ 'true' if db_configured else 'false' }}" data-max-mb="{{ max_upload_mb }}">
+
+  <!-- ── Left rail: the three decisions, then the commit ── -->
+  <aside class="rail" aria-label="Import settings">
     <section class="step" id="step-file">
-      <div class="step__head">
-        <span class="step__no mono">01</span>
+      <header class="step__head">
+        <span class="step__no">1</span>
         <h2 class="step__title">Source file</h2>
+      </header>
+      <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden" tabindex="-1">
+
+      <div class="step__empty" id="file-empty">
+        <p class="step__hint">No file yet — drop one anywhere on the page.</p>
+        <button type="button" class="btn btn--secondary btn--sm" id="file-browse">Browse files…</button>
       </div>
 
-      <label class="dropzone" id="dropzone">
-        <input type="file" id="file-input" accept=".csv,.xlsx,.xls" class="visually-hidden">
-        <span class="dropzone__title" id="dropzone-title">Drop a file or <u>browse</u></span>
-        <span class="dropzone__hint">.xlsx, .xls or .csv · up to {{ max_upload_mb }} MB</span>
-      </label>
-
       <div class="file-card" id="file-card" hidden>
-        <div class="file-card__name" id="file-name"></div>
-        <dl class="file-card__facts">
-          <div><dt>Rows</dt><dd class="num" id="file-rows">—</dd></div>
-          <div><dt>Columns</dt><dd class="num" id="file-cols">—</dd></div>
-          <div><dt>Size</dt><dd class="num" id="file-size">—</dd></div>
-        </dl>
-        <button type="button" class="btn btn--quiet btn--sm btn--flush" id="file-change">Choose another file</button>
+        <div class="file-card__icon" aria-hidden="true" id="file-ext">XLSX</div>
+        <div class="file-card__body">
+          <p class="file-card__name" id="file-name"></p>
+          <p class="file-card__meta num" id="file-meta"></p>
+        </div>
+        <button type="button" class="btn btn--quiet btn--icon" id="file-change" aria-label="Choose another file" title="Choose another file">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
     </section>
 
     <section class="step" id="step-table">
-      <div class="step__head">
-        <span class="step__no mono">02</span>
+      <header class="step__head">
+        <span class="step__no">2</span>
         <h2 class="step__title">Target table</h2>
-      </div>
+      </header>
       <div class="field">
-        <label class="field__label" for="table-input">Table name</label>
         <div class="field__row">
           <input type="text" id="table-input" class="input mono" list="table-list" autocomplete="off" spellcheck="false"
-                 placeholder="{{ defaults.schema }}.Contacts" {% if not db_configured %}disabled{% endif %}>
+                 aria-label="Table name" placeholder="{{ defaults.schema }}.Contacts" {% if not db_configured %}disabled{% endif %}>
           <button type="button" class="btn btn--secondary" id="table-check" disabled>Check</button>
         </div>
         <datalist id="table-list"></datalist>
@@ -46,10 +47,10 @@
     </section>
 
     <section class="step" id="step-mode">
-      <div class="step__head">
-        <span class="step__no mono">03</span>
+      <header class="step__head">
+        <span class="step__no">3</span>
         <h2 class="step__title">Mode</h2>
-      </div>
+      </header>
       <div class="segmented" role="radiogroup" aria-label="Import mode">
         <label class="segmented__opt">
           <input type="radio" name="mode" value="append" {% if defaults.mode == 'append' %}checked{% endif %}>
@@ -64,6 +65,12 @@
     </section>
 
     <section class="commit" aria-live="polite">
+      <dl class="summary" id="summary" hidden>
+        <div><dt>Rows</dt><dd class="num" id="sum-rows">—</dd></div>
+        <div><dt>Columns</dt><dd class="num" id="sum-cols">—</dd></div>
+        <div class="summary__wide"><dt>Into</dt><dd class="mono" id="sum-table">—</dd></div>
+      </dl>
+
       <button type="button" class="btn btn--primary btn--block" id="import-btn" disabled>Import</button>
       <p class="commit__reason" id="import-reason">Choose a file to begin.</p>
 
@@ -90,11 +97,27 @@
   <div class="work">
     {% if not db_configured %}
     <div class="banner banner--warn" role="status">
-      <p class="banner__title">No database connected</p>
-      <p class="banner__body">Weft reads its connection from <code>.env</code>. Fill in <code>DB_SERVER</code>, <code>DB_NAME</code>, <code>DB_USER</code> and <code>DB_PASSWORD</code>, then restart. You can still preview files.</p>
-      <a class="btn btn--secondary btn--sm" href="{{ url_for('pages.settings_page') }}">Open settings</a>
+      <div>
+        <p class="banner__title">No database connected</p>
+        <p class="banner__body">DataForge reads its connection from <code>.env</code> — set <code>DB_SERVER</code>, <code>DB_NAME</code>, <code>DB_USER</code> and <code>DB_PASSWORD</code>, then restart. You can still preview files.</p>
+      </div>
+      <a class="btn btn--secondary btn--sm" href="{{ url_for('pages.settings_page') }}">Settings</a>
     </div>
     {% endif %}
+
+    <!-- First-run focal point -->
+    <label class="hero" id="hero" for="file-input">
+      <span class="hero__icon" aria-hidden="true">
+        <svg viewBox="0 0 48 48"><path d="M14 6h14l10 10v24a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M28 6v10h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M24 36V22m-6 6 6-6 6 6" fill="none" stroke="var(--ember)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="hero__title" id="hero-title">Drop a spreadsheet to start</span>
+      <span class="hero__hint">or <u>browse your files</u> · .xlsx, .xls or .csv · up to {{ max_upload_mb }} MB</span>
+      <ol class="hero__steps">
+        <li><b>Preview</b> the cleaned data</li>
+        <li><b>Match</b> columns to a table</li>
+        <li><b>Import</b> — append or replace</li>
+      </ol>
+    </label>
 
     <section class="panel" id="mapping-panel" hidden>
       <header class="panel__head">
@@ -102,39 +125,36 @@
           <h2 class="panel__title" id="mapping-title">Column mapping</h2>
           <p class="panel__sub" id="mapping-sub"></p>
         </div>
-        <div class="panel__tools" id="mapping-tools">
-          <button type="button" class="btn btn--quiet btn--sm" id="mapping-reset">Reset to suggestions</button>
-          <button type="button" class="btn btn--quiet btn--sm" id="mapping-clear">Skip all</button>
-        </div>
+        <div class="panel__tools" id="mapping-tools"></div>
       </header>
-      <div class="legend" id="mapping-legend">
-        <span class="legend__item"><i class="swatch swatch--exact"></i>Exact</span>
-        <span class="legend__item"><i class="swatch swatch--fuzzy"></i>Suggested</span>
-        <span class="legend__item"><i class="swatch swatch--manual"></i>Chosen by you</span>
-        <span class="legend__item"><i class="swatch swatch--skip"></i>Skipped</span>
+      <div class="toolbar" id="mapping-toolbar">
+        <div class="filters" role="group" aria-label="Show columns" id="mapping-filters"></div>
+        <div class="legend" id="mapping-legend">
+          <span class="legend__item"><i class="swatch swatch--exact"></i>Exact</span>
+          <span class="legend__item"><i class="swatch swatch--fuzzy"></i>Suggested</span>
+          <span class="legend__item"><i class="swatch swatch--manual"></i>Your choice</span>
+          <span class="legend__item"><i class="swatch swatch--skip"></i>Skipped</span>
+        </div>
       </div>
-      <div class="loom" id="loom" role="table" aria-label="File columns and the SQL columns they go to"></div>
-      <p class="mapping-warning" id="mapping-warning" role="alert" hidden></p>
+      <div class="map" id="map" role="table" aria-label="File columns and where they go"></div>
+      <p class="map__empty" id="map-empty" hidden>No columns match this filter.</p>
+      <div class="map__foot" id="map-foot" hidden></div>
     </section>
 
-    <section class="panel" id="preview-panel">
+    <section class="panel" id="preview-panel" hidden>
       <header class="panel__head">
         <div>
           <h2 class="panel__title">Preview</h2>
-          <p class="panel__sub" id="preview-sub">Cleaned values, exactly as they will be sent to SQL Server.</p>
+          <p class="panel__sub" id="preview-sub"></p>
         </div>
-        <div class="panel__tools" id="preview-tools" hidden>
+        <div class="panel__tools">
           <label class="field__label" for="preview-rows">Show</label>
           <select id="preview-rows" class="input input--select input--sm">
             {% for n in preview_choices %}<option value="{{ n }}" {% if n == defaults.preview_rows %}selected{% endif %}>{{ n }} rows</option>{% endfor %}
           </select>
         </div>
       </header>
-      <div class="empty" id="preview-empty">
-        <p class="empty__title">Nothing to preview yet</p>
-        <p class="empty__body">Choose a file on the left. Column names become lower_snake_case, text is trimmed and “Ph:” prefixes are removed from phone columns.</p>
-      </div>
-      <div class="grid-wrap" id="preview-wrap" hidden>
+      <div class="grid-wrap">
         <table class="grid" id="preview-table"></table>
       </div>
     </section>
@@ -148,6 +168,8 @@
     </details>
   </div>
 </main>
+
+<div class="dropveil" id="dropveil" aria-hidden="true"><span>Drop to load the file</span></div>
 
 <dialog class="confirm" id="confirm-replace" aria-labelledby="confirm-title">
   <form method="dialog">

@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Weft on IIS. install.ps1 renders this template to deploy\iis\site\web.config and points the
-  IIS site at deploy\iis\site — a folder holding nothing but this file, so no project file is
+  DataForge on IIS. install.ps1 renders this template to deploy\iis\site\web.config and points the
+  IIS application at deploy\iis\site — a folder holding nothing but this file, so no project file is
   ever served directly. Every request is proxied to the Python process.
 
-  Placeholders: __PYTHON__ (venv python.exe), __APP_ROOT__ (project folder), __MAX_BYTES__.
+  Placeholders: __PYTHON__ (venv python.exe), __APP_ROOT__ (project folder), __MAX_BYTES__, __URL_PREFIX__.
   Requires HttpPlatformHandler: https://www.iis.net/downloads/microsoft/httpplatformhandler
 -->
 <configuration>
   <system.webServer>
     <handlers>
-      <add name="WeftHandler" path="*" verb="*" modules="httpPlatformHandler" resourceType="Unspecified" />
+      <add name="DataForge" path="*" verb="*" modules="httpPlatformHandler" resourceType="Unspecified" />
     </handlers>
 
     <!--
@@ -27,9 +27,8 @@
                   stdoutLogFile="__APP_ROOT__\logs\iis-stdout">
       <environmentVariables>
         <environmentVariable name="PYTHONUNBUFFERED" value="1" />
-        <!-- Settings normally come from __APP_ROOT__\.env. Any value set here overrides it, e.g.:
-        <environmentVariable name="LOG_LEVEL" value="debug" />
-        -->
+        <!-- The IIS application path, e.g. /dataforge (empty when DataForge is a site of its own). -->
+        <environmentVariable name="URL_PREFIX" value="__URL_PREFIX__" />
       </environmentVariables>
     </httpPlatform>
 

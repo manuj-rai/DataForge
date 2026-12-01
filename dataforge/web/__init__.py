@@ -4,12 +4,13 @@ import mimetypes
 
 from flask import Flask
 
-from .. import __version__
+from .. import APP_NAME, APP_TAGLINE, __version__
 from ..config import Settings, load_settings
 from ..db import create_client
 from ..services import ImportHistory, ImportService
 from .context import EXTENSION_KEY, AppServices
 from .jobs import JobRegistry
+from .prefix import PrefixMiddleware
 from .routes import register_routes
 from .uploads import UploadStore
 
@@ -25,6 +26,8 @@ def create_app(settings: Settings | None = None, importer: ImportService | None 
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = settings.max_upload_mb * 1024 * 1024
     app.json.sort_keys = False
+    if settings.url_prefix:
+        app.wsgi_app = PrefixMiddleware(app.wsgi_app, settings.url_prefix)
 
     history = ImportHistory(settings.history_file)
     app.extensions[EXTENSION_KEY] = AppServices(
@@ -39,6 +42,8 @@ def create_app(settings: Settings | None = None, importer: ImportService | None 
     def _template_globals():
         db = settings.database
         return {
+            "app_name": APP_NAME,
+            "app_tagline": APP_TAGLINE,
             "version": __version__,
             "db_configured": db.is_configured,
             "db_target": {"server": db.server or "custom connection string", "database": db.name or "—"},

@@ -2,6 +2,9 @@
 
 export const $ = (id) => document.getElementById(id);
 
+// The app may live under a prefix (e.g. /dataforge on IIS); the server tells us via <body data-root>.
+export const ROOT = (document.body.dataset.root || "").replace(/\/$/, "");
+
 export function make(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -9,7 +12,7 @@ export function make(tag, className, text) {
   return node;
 }
 
-export async function api(method, url, body) {
+export async function api(method, path, body) {
   const options = { method, headers: { "X-Requested-With": "fetch" } };
   if (body instanceof FormData) {
     options.body = body;
@@ -17,7 +20,7 @@ export async function api(method, url, body) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
-  const res = await fetch(url, options);
+  const res = await fetch(ROOT + path, options);
   let data = null;
   try { data = await res.json(); } catch { /* not JSON */ }
   if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);

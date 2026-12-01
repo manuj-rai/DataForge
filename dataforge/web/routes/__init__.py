@@ -40,4 +40,4 @@ def register_routes(app: Flask) -> None:
         logger.exception("Unhandled error on %s", request.path)
         if request.path.startswith("/api/"):
             return jsonify(error=f"Unexpected error: {e}"), 500
-        return "Internal server error — see logs/importer.log", 500
+        return "Internal server error — see logs/dataforge.log", 500

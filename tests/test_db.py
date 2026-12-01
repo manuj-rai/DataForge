@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from weft.db.sql_server import qualified_table_name, quote_identifier, split_table_name, to_db_value
+from dataforge.db.sql_server import qualified_table_name, quote_identifier, split_table_name, to_db_value
 
 
 def test_split_and_quote_table_names():

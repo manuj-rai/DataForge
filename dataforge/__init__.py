@@ -1,6 +1,6 @@
-"""Weft — weave spreadsheets into SQL Server.
+"""DataForge — forge spreadsheets into SQL Server tables.
 
-A small self-hosted web tool for importing Excel / CSV files into SQL Server tables.
+A small self-hosted web tool for importing Excel / CSV files into SQL Server.
 
 Package layout:
     config.py   settings from environment variables / .env
@@ -10,6 +10,6 @@ Package layout:
     web/        Flask app: pages, JSON API, background jobs
 """
 
-__version__ = "2.0.0"
-APP_NAME = "Weft"
+__version__ = "2.1.0"
+APP_NAME = "DataForge"
 APP_TAGLINE = "Excel & CSV → SQL Server"

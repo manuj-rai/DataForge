@@ -1,7 +1,7 @@
 import pytest
 
-from weft.config import ConfigError, DatabaseConfig, Settings
-from weft.db import build_connection_string
+from dataforge.config import ConfigError, DatabaseConfig, Settings
+from dataforge.db import build_connection_string
 
 
 def test_defaults_when_env_is_empty():
@@ -60,3 +60,13 @@ def test_connection_string_windows_auth_and_override():
 
     override = DatabaseConfig(connection_string_override="DSN=legacy")
     assert build_connection_string(override) == "DSN=legacy"
+
+
+@pytest.mark.parametrize("raw, expected", [("", ""), ("/", ""), ("dataforge", "/dataforge"), ("/tools/dataforge/", "/tools/dataforge")])
+def test_url_prefix_is_normalised(raw, expected):
+    assert Settings.from_env({"URL_PREFIX": raw}).url_prefix == expected
+
+
+def test_url_prefix_rejects_odd_characters():
+    with pytest.raises(ConfigError, match="URL_PREFIX"):
+        Settings.from_env({"URL_PREFIX": "/data forge?x=1"})

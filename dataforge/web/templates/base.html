@@ -3,15 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{% endblock %} · Weft</title>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/weft.svg') }}">
+  <title>{% block title %}{% endblock %} · {{ app_name }}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/dataforge.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v={{ version }}">
 </head>
-<body>
+<body data-root="{{ request.script_root }}">
+  <a class="skip-link" href="#main">Skip to content</a>
+
   <header class="topbar">
-    <a class="brand" href="{{ url_for('pages.import_page') }}" aria-label="Weft — home">
-      <img class="brand__logo" src="{{ url_for('static', filename='img/weft.svg') }}" alt="" width="28" height="28">
-      <span class="brand__name">Weft</span>
+    <a class="brand" href="{{ url_for('pages.import_page') }}" aria-label="{{ app_name }} — home">
+      <img class="brand__logo" src="{{ url_for('static', filename='img/dataforge.svg') }}" alt="" width="28" height="28">
+      <span class="brand__name">Data<span class="brand__accent">Forge</span></span>
     </a>
 
     <nav class="nav" aria-label="Main">
@@ -21,19 +23,21 @@
     </nav>
 
     {% if db_configured %}
-      <div class="target" title="Imports write to this database">
+      <a class="target" href="{{ url_for('pages.settings_page') }}" title="Imports write to this database">
         <span class="target__dot" aria-hidden="true"></span>
         <span class="target__db mono">{{ db_target.database }}</span>
-        <span class="target__server mono">@ {{ db_target.server }}</span>
-      </div>
+        <span class="target__server mono">{{ db_target.server }}</span>
+      </a>
     {% else %}
       <a class="target target--off" href="{{ url_for('pages.settings_page') }}">
-        <span class="target__dot" aria-hidden="true"></span>No database configured
+        <span class="target__dot" aria-hidden="true"></span>No database
       </a>
     {% endif %}
   </header>
 
-  {% block content %}{% endblock %}
+  <div id="main">
+    {% block content %}{% endblock %}
+  </div>
 
   {% block scripts %}{% endblock %}
 </body>

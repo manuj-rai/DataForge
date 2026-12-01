@@ -1,4 +1,4 @@
-"""Run Weft with waitress.
+"""Run DataForge with waitress.
 
     python serve.py                 # http://127.0.0.1:8000
     python serve.py --port 9000
@@ -12,13 +12,13 @@ import logging
 import os
 import sys
 
-from weft import APP_NAME, __version__
-from weft.config import ConfigError, load_settings
-from weft.logging_config import setup_logging
+from dataforge import APP_NAME, __version__
+from dataforge.config import ConfigError, load_settings
+from dataforge.logging_config import setup_logging
 
 
 def check(settings) -> int:
-    from weft.db import create_client
+    from dataforge.db import create_client
 
     db = settings.database
     print(f"{APP_NAME} {__version__}")
@@ -55,10 +55,10 @@ def main() -> int:
 
     from waitress import serve
 
-    from weft.web import create_app
+    from dataforge.web import create_app
 
     setup_logging(settings.log_dir, settings.log_level)
-    log = logging.getLogger("weft")
+    log = logging.getLogger("dataforge")
     if not settings.database.is_configured:
         log.warning("No database configured — the app will start, but imports are disabled until .env is filled in.")
     app = create_app(settings)

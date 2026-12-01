@@ -3,13 +3,13 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
-from weft.core.cleaning import clean_dataframe, prepare_dataframe, sanitize_column_name
-from weft.core.column_matching import (
+from dataforge.core.cleaning import clean_dataframe, prepare_dataframe, sanitize_column_name, unique_column_names
+from dataforge.core.column_matching import (
     auto_match_columns,
     find_duplicate_targets,
     validate_mapping,
 )
-from weft.core.file_reader import count_rows, is_supported, read_file
+from dataforge.core.file_reader import count_rows, is_supported, read_file
 
 
 @pytest.mark.parametrize(
@@ -23,6 +23,12 @@ from weft.core.file_reader import count_rows, is_supported, read_file
 )
 def test_sanitize_column_name(raw, expected):
     assert sanitize_column_name(raw) == expected
+
+
+def test_unique_column_names():
+    assert unique_column_names(["Email", "E-mail", "#", "# Employees", "!!"]) == [
+        "email", "email_2", "column_3", "_employees", "column_5",
+    ]
 
 
 def test_clean_dataframe_strips_text_phone_prefix_and_nulls():

@@ -119,6 +119,7 @@ class Settings:
     instance_dir: Path = PROJECT_ROOT / "instance"
     log_dir: Path = PROJECT_ROOT / "logs"
     log_level: str = "INFO"
+    url_prefix: str = ""  # e.g. "/dataforge" when hosted as an IIS application under a site
 
     @property
     def upload_dir(self) -> Path:
@@ -168,7 +169,18 @@ class Settings:
             instance_dir=_path(env, "INSTANCE_DIR", PROJECT_ROOT / "instance"),
             log_dir=_path(env, "LOG_DIR", PROJECT_ROOT / "logs"),
             log_level=_choice(env, "LOG_LEVEL", "info", ("debug", "info", "warning", "error")).upper(),
+            url_prefix=_url_prefix(env),
         )
+
+
+def _url_prefix(env) -> str:
+    """'/dataforge', 'dataforge/' -> '/dataforge'; '' or '/' -> ''."""
+    raw = _str(env, "URL_PREFIX").strip("/")
+    if not raw:
+        return ""
+    if not all(part and all(ch.isalnum() or ch in "-_." for ch in part) for part in raw.split("/")):
+        raise ConfigError(f"URL_PREFIX must look like /dataforge, got {raw!r}")
+    return "/" + raw
 
 
 def load_settings(env_file: Path = ENV_FILE) -> Settings:

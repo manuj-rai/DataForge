@@ -1,6 +1,6 @@
 import pytest
 
-from weft.services import ImportListener, ImportMode, ImportRequest, ImportService, qualify_table_name
+from dataforge.services import ImportListener, ImportMode, ImportRequest, ImportService, qualify_table_name
 from tests.conftest import FakeSqlClient
 
 

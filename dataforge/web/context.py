@@ -9,7 +9,7 @@ from ..services import ImportHistory, ImportService
 from .jobs import JobRegistry
 from .uploads import UploadStore
 
-EXTENSION_KEY = "weft"
+EXTENSION_KEY = "dataforge"
 
 
 @dataclass(frozen=True)

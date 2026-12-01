@@ -2,9 +2,9 @@ import time
 
 import pytest
 
-from weft.config import DatabaseConfig, Settings
-from weft.services import ImportService
-from weft.web import create_app
+from dataforge.config import DatabaseConfig, Settings
+from dataforge.services import ImportService
+from dataforge.web import create_app
 
 HEADERS = {"X-Requested-With": "fetch"}
 DB = DatabaseConfig(server="db01", name="crm", user="app", password="s3cret-pw")
@@ -12,8 +12,9 @@ DB = DatabaseConfig(server="db01", name="crm", user="app", password="s3cret-pw")
 
 @pytest.fixture
 def make_client(tables, client_factory, tmp_path):
-    def make(database=DB):
-        settings = Settings(database=database, instance_dir=tmp_path / "instance", log_dir=tmp_path / "logs")
+    def make(database=DB, url_prefix=""):
+        settings = Settings(database=database, instance_dir=tmp_path / "instance", log_dir=tmp_path / "logs",
+                            url_prefix=url_prefix)
         app = create_app(settings, importer=ImportService(client_factory))
         app.testing = True
         return app.test_client()
@@ -51,7 +52,7 @@ def test_pages_render_without_leaking_the_password(client, path):
 @pytest.mark.parametrize("path, mimetype", [
     ("/static/js/import.js", "text/javascript"),
     ("/static/css/app.css", "text/css"),
-    ("/static/img/weft.svg", "image/svg+xml"),
+    ("/static/img/dataforge.svg", "image/svg+xml"),
 ])
 def test_static_files_have_correct_mime_types(client, path, mimetype):
     # Windows' registry can map .js to text/plain, which breaks <script type="module">.
@@ -124,8 +125,30 @@ def test_failed_job_keeps_upload_for_retry(client, tables, contacts_csv):
 
 def test_without_database_the_api_explains(make_client, contacts_csv):
     client = make_client(DatabaseConfig())
-    assert "No database configured" in client.get("/").get_data(as_text=True)
+    assert "No database connected" in client.get("/").get_data(as_text=True)
     res = client.get("/api/tables")
     assert res.status_code == 503 and ".env" in res.get_json()["error"]
     # Previewing a file still works.
     assert upload(client, contacts_csv).status_code == 200
+
+
+def test_new_table_import_can_exclude_columns(client, tables, contacts_csv):
+    up = upload(client, contacts_csv).get_json()
+    mapping = {"first_name": "first_name", "email": "email", "phone": None, "company_name": None}
+    res = client.post("/api/imports", json={"upload_id": up["upload_id"], "table_name": "Leads", "mapping": mapping}, headers=HEADERS)
+    job = wait_for(client, res.get_json()["job_id"])
+    assert job["state"] == "succeeded" and job["table_created"]
+    assert [c for c, _ in tables["dbo.Leads"]["columns"]] == ["first_name", "email"]
+
+
+def test_served_under_a_url_prefix(make_client):
+    client = make_client(url_prefix="/dataforge")
+    html = client.get("/dataforge/").get_data(as_text=True)
+    # Links, assets and the API root all carry the prefix.
+    assert 'href="/dataforge/static/css/app.css' in html
+    assert 'href="/dataforge/history"' in html
+    assert 'data-root="/dataforge"' in html
+    assert client.get("/dataforge/healthz").get_json()["status"] == "ok"
+    assert client.get("/DataForge/api/history").status_code == 200  # IIS paths are case-insensitive
+    # A proxy that already stripped the prefix still works.
+    assert client.get("/healthz").status_code == 200

@@ -62,7 +62,11 @@ def settings_overview(s: Settings) -> dict:
                 _item("DEFAULT_IMPORT_MODE", "Default mode", s.imports.mode.capitalize()),
                 _item("DEFAULT_PREVIEW_ROWS", "Preview rows", s.imports.preview_rows),
                 _item("FUZZY_MATCH_THRESHOLD", "Fuzzy match threshold", f"{s.imports.fuzzy_threshold:.0%}",
-                      hint="How similar a column name must be before Weft suggests it."),
+                      hint="How similar a column name must be before DataForge suggests it."),
+            ]},
+            {"id": "hosting", "title": "Hosting", "items": [
+                _item("URL_PREFIX", "URL prefix", s.url_prefix or "/",
+                      hint="Set by install.ps1 when DataForge runs as an IIS application, e.g. /dataforge."),
             ]},
             {"id": "storage", "title": "Uploads & storage", "items": [
                 _item("MAX_UPLOAD_MB", "Max upload size", f"{s.max_upload_mb} MB",

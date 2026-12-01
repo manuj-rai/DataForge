@@ -8,7 +8,7 @@ from pathlib import Path
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
 
-def setup_logging(log_dir: Path, level: str = "INFO", file_name: str = "importer.log") -> None:
+def setup_logging(log_dir: Path, level: str = "INFO", file_name: str = "dataforge.log") -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     handlers: list[logging.Handler] = [
         RotatingFileHandler(log_dir / file_name, maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"),

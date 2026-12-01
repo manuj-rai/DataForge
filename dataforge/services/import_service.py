@@ -151,6 +151,8 @@ class ImportService:
                     raise ValueError("No columns are mapped — map at least one column.")
                 log(f"Mapped {len(df.columns)} columns: {', '.join(df.columns)}")
             else:
+                if request.mapping is not None:
+                    df = self.select_columns(df, request.mapping)
                 status("Creating table…")
                 db.create_table(table, df)
                 log(f"Table '{table}' created with {len(df.columns)} NVARCHAR(MAX) columns.")
@@ -183,3 +185,11 @@ class ImportService:
         validate_mapping(mapping, sql_columns)
         df = df.rename(columns={k: v for k, v in mapping.items() if v})
         return df.drop(columns=[k for k, v in mapping.items() if not v], errors="ignore")
+
+    @staticmethod
+    def select_columns(df: pd.DataFrame, mapping: ColumnMapping) -> pd.DataFrame:
+        """For a new table: keep the file columns whose mapping is set, drop the rest."""
+        keep = [col for col in df.columns if mapping.get(col)]
+        if not keep:
+            raise ValueError("No columns are selected — include at least one column.")
+        return df[keep]
