@@ -43,21 +43,21 @@ python serve.py               # http://127.0.0.1:8000
 
 DataForge is configured with environment variables, usually through a `.env` file in the project folder. Real environment variables, for example from IIS `web.config`, take precedence. See [`.env.example`](.env.example) for every option.
 
-| Variable | Default | |
-|---|---|---|
-| `DB_SERVER`, `DB_NAME` | — | SQL Server host and database |
-| `DB_AUTH` | `sql` | `sql` = `DB_USER` / `DB_PASSWORD` · `windows` = the process identity (Trusted_Connection) |
-| `DB_DRIVER` | `ODBC Driver 17 for SQL Server` | Any installed SQL Server ODBC driver |
-| `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE` | `false`, `true` | TLS options |
-| `DB_CONNECTION_STRING` | — | Optional full ODBC string. It replaces every other `DB_*` value |
-| `DEFAULT_SCHEMA` | `dbo` | Used when a table name has no schema |
-| `DEFAULT_IMPORT_MODE` | `append` | `append` or `replace` |
-| `DEFAULT_PREVIEW_ROWS` | `25` | `10`, `25`, `50` or `100` |
-| `FUZZY_MATCH_THRESHOLD` | `0.65` | How similar a column name must be before it's suggested (0.3–1.0) |
-| `MAX_UPLOAD_MB` | `50` | Upload size limit |
-| `UPLOAD_RETENTION_HOURS` | `24` | Unused uploads are deleted after this long |
-| `INSTANCE_DIR`, `LOG_DIR` | `instance`, `logs` | Uploads + history, and log files |
-| `URL_PREFIX` | — | Path prefix when hosted under a parent site, e.g. `/dataforge` (set by `install.ps1`) |
+| Variable                                        | Default                           |                                                                                                    |
+| ----------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `DB_SERVER`, `DB_NAME`                      | —                                | SQL Server host and database                                                                       |
+| `DB_AUTH`                                     | `sql`                           | `sql` = `DB_USER` / `DB_PASSWORD` · `windows` = the process identity (Trusted_Connection) |
+| `DB_DRIVER`                                   | `ODBC Driver 17 for SQL Server` | Any installed SQL Server ODBC driver                                                               |
+| `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE` | `false`, `true`               | TLS options                                                                                        |
+| `DB_CONNECTION_STRING`                        | —                                | Optional full ODBC string. It replaces every other `DB_*` value                                  |
+| `DEFAULT_SCHEMA`                              | `dbo`                           | Used when a table name has no schema                                                               |
+| `DEFAULT_IMPORT_MODE`                         | `append`                        | `append` or `replace`                                                                          |
+| `DEFAULT_PREVIEW_ROWS`                        | `25`                            | `10`, `25`, `50` or `100`                                                                  |
+| `FUZZY_MATCH_THRESHOLD`                       | `0.65`                          | How similar a column name must be before it's suggested (0.3–1.0)                                 |
+| `MAX_UPLOAD_MB`                               | `50`                            | Upload size limit                                                                                  |
+| `UPLOAD_RETENTION_HOURS`                      | `24`                            | Unused uploads are deleted after this long                                                         |
+| `INSTANCE_DIR`, `LOG_DIR`                   | `instance`, `logs`            | Uploads + history, and log files                                                                   |
+| `URL_PREFIX`                                  | —                                | Path prefix when hosted under a parent site, e.g. `/dataforge` (set by `install.ps1`)          |
 
 Configuration is read once at startup. Restart DataForge after changing it (on IIS, recycle the app pool).
 
@@ -138,4 +138,4 @@ The tests use an in-memory fake of SQL Server, so they don't need a database.
 
 ## Maintainer
 
-**Manuj Rai** · [imanujrai7@gmail.com](mailto:imanujrai7@gmail.com)
+**Manuj Rai** · [manuj.services@gmail.com](mailto:imanujrai7@gmail.com)
